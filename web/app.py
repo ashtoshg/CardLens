@@ -59,7 +59,7 @@ from web.demo_data import (
     has_real_transactions,
     load_demo_data,
 )
-from web.recommender import compute_recommendations
+from web.recommender import compute_llm_recommendations, compute_recommendations
 from web.reward_auditor import run_reward_audit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -1142,26 +1142,97 @@ def api_credit_score_sync_gmail(req: BureauGmailSyncRequest) -> dict[str, Any]:
 
 
 class RecommendationRequest(BaseModel):
-    monthly_salary: int = 180000
-    itr_lakhs: float = 50.0
+    monthly_salary: int = 150000
+    itr_lakhs: float = 25.0
     preference: str = "hybrid"
     months: int = 12
+    mode: str = "auto"  # "auto" (cached LLM else baseline) | "llm" (dynamic AI run) | "baseline" (instant math)
+    goals: str = ""
+    use_web_search: bool = True
+    force_refresh: bool = False
 
 
 @app.post("/api/recommendations")
 def api_recommendations(req: RecommendationRequest) -> dict[str, Any]:
     ov = api_overview(months=req.months)
     if ov.get("empty"):
-        return {"error": "No transactions loaded yet. Upload statement PDFs or connect Gmail first."}
+        return {"error": "No transactions loaded yet. Upload statement PDFs, try Demo Mode, or connect Gmail first."}
     cat_dict = {c["category"]: c["net"] for c in ov["categories"]}
     local_upi = ov["kpis"].get("local_upi_qr_spend", 0.0)
-    return compute_recommendations(
+    owned_cards = [str(c.get("card") or c.get("bank") or "") for c in ov.get("cards") or []]
+    ai_st = get_public_ai_status()
+
+    import hashlib as _hashlib
+
+    goals_hash = _hashlib.sha256((req.goals or "").strip().lower().encode("utf-8")).hexdigest()[:10]
+    cache_key = (
+        f"llm_rec:{req.months}:{req.monthly_salary}:{round(req.itr_lakhs, 1)}:"
+        f"{req.preference}:{int(req.use_web_search)}:{goals_hash}"
+    )
+
+    if req.mode == "llm":
+        try:
+            ctx_text, _ = _gather_ai_context(months=req.months)
+            result = get_or_compute_cached(
+                DB_PATH,
+                cache_key,
+                lambda: compute_llm_recommendations(
+                    context_text=ctx_text,
+                    ltm_by_category=cat_dict,
+                    local_upi_qr_annual=local_upi,
+                    monthly_salary=req.monthly_salary,
+                    itr_lakhs=req.itr_lakhs,
+                    preference=req.preference,
+                    goals=req.goals,
+                    use_web_search=req.use_web_search,
+                ),
+                force_refresh=req.force_refresh,
+            )
+            result["ai_available"] = ai_st["has_key"]
+            return result
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        except Exception as exc:
+            logger.exception("Dynamic LLM recommendation failed")
+            raise HTTPException(status_code=500, detail=f"Dynamic AI recommendation failed: {exc}")
+
+    # mode == "auto": serve previously cached dynamic LLM run if present for current data_version & inputs
+    if req.mode == "auto":
+        try:
+            conn = _get_conn()
+            try:
+                ensure_cache_schema(conn)
+                dv = compute_data_version(DB_PATH)
+                row = conn.execute(
+                    "SELECT payload_json FROM api_cache WHERE cache_key = ? AND data_version = ?",
+                    (cache_key, dv),
+                ).fetchone()
+                if row:
+                    import json as _json
+
+                    cached_res = _json.loads(row["payload_json"])
+                    cached_res["ai_available"] = ai_st["has_key"]
+                    cached_res["from_cache"] = True
+                    return cached_res
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
+    baseline = compute_recommendations(
         ltm_by_category=cat_dict,
         local_upi_qr_annual=local_upi,
         monthly_salary=req.monthly_salary,
         itr_lakhs=req.itr_lakhs,
         preference=req.preference,
+        owned_cards=owned_cards,
     )
+    baseline["ai_available"] = ai_st["has_key"]
+    baseline["ai_provider"] = ai_st["provider"]
+    baseline["ai_model"] = ai_st["model"]
+    return baseline
 
 
 @app.post("/api/upload-pdfs")

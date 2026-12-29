@@ -782,17 +782,18 @@
           <div class="card-header">
             <div>
               <h3>Personalized Indian Credit Card Optimizer</h3>
-              <span class="muted">Enter your income &amp; reward style — we calculate exact net ₹/year ROI from your actual spend</span>
+              <span class="muted">Run a live AI analysis grounded in your real anonymized spend, owned cards &amp; goals — or use instant formula math</span>
             </div>
+            <span class="badge badge-blue" id="rec-mode-badge">⚡ Fast Formula Baseline</span>
           </div>
           <form id="rec-form" class="rec-form">
             <div class="field">
               <label for="rec-salary">Monthly Net Salary (₹)</label>
-              <input type="number" id="rec-salary" value="180000" step="10000" min="25000" />
+              <input type="number" id="rec-salary" value="150000" step="10000" min="25000" />
             </div>
             <div class="field">
               <label for="rec-itr">Annual ITR (₹ Lakhs)</label>
-              <input type="number" id="rec-itr" value="50" step="5" min="3" />
+              <input type="number" id="rec-itr" value="25" step="5" min="3" />
             </div>
             <div class="field">
               <label for="rec-pref">Reward Preference</label>
@@ -802,10 +803,26 @@
                 <option value="travel">Max Travel / Miles (Accor &amp; Airlines)</option>
               </select>
             </div>
-            <div class="field field-btn">
-              <button type="submit" class="btn btn-primary">Recalculate Stack</button>
+            <div class="field" style="grid-column: 1 / -1;">
+              <label for="rec-goals">Personal Goals / Upcoming Big Spends (Optional — used by Dynamic AI)</label>
+              <input type="text" id="rec-goals" placeholder="e.g. Planning ₹1.5L international trip, adding term insurance, want max 5 cards with low fees" />
+            </div>
+            <div class="rec-actions-row" style="grid-column: 1 / -1;">
+              <button type="button" class="btn btn-primary" id="btn-rec-ai">✨ Run Dynamic AI Analysis</button>
+              <button type="submit" class="btn btn-outline" id="btn-rec-fast">⚡ Fast Formula Estimate</button>
+              <label class="rec-check">
+                <input type="checkbox" id="rec-web-search" checked />
+                <span>🌐 Ground with live web search (Gemini)</span>
+              </label>
+              <button type="button" class="btn btn-outline btn-sm hidden" id="btn-rec-config-ai" onclick="switchView('advisor')">⚙️ Configure AI Key</button>
             </div>
           </form>
+        </div>
+
+        <!-- Executive Strategy Summary -->
+        <div id="rec-summary-card" class="insight-summary-card hidden">
+          <div class="insight-summary-title" id="rec-summary-title">✨ Strategy Summary</div>
+          <p id="rec-summary-text" style="font-size:13.5px;color:#334155;line-height:1.55;margin:0;"></p>
         </div>
 
         <div class="card">
@@ -822,6 +839,28 @@
         </div>
 
         <div class="rec-grid" id="rec-cards-grid"></div>
+
+        <!-- Dynamic Portfolio Keep / Close / Upgrade Verdicts (from LLM Run) -->
+        <div class="card hidden" id="rec-portfolio-card">
+          <div class="card-header">
+            <div>
+              <h3>Your Existing Cards — Keep, Upgrade, or Close</h3>
+              <span class="muted">Dynamic AI audit of the cards detected in your statements</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Owned Card</th>
+                  <th>Verdict</th>
+                  <th>Reasoning</th>
+                </tr>
+              </thead>
+              <tbody id="rec-portfolio-body"></tbody>
+            </table>
+          </div>
+        </div>
 
         <div class="card">
           <div class="card-header">

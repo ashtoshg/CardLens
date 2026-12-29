@@ -37,7 +37,7 @@ It decrypts password-protected monthly statement PDFs locally in memory, maps ev
 | **💎 Reward Points** | Tracks unredeemed points & INR valuation parsed straight from statement PDFs |
 | **🛡️ Reward Audit** | Verifies bank reward credits against policy rules (`config/card_policies.yaml`), flags shortfalls, and drafts claim emails |
 | **📈 Credit Score** | Parses CIBIL, Experian, CRIF High Mark & Equifax PDF reports locally; tracks hard enquiries & utilization |
-| **🎯 Best Cards For You** | Simulates popular Indian credit cards on your actual MCC spend & salary/ITR eligibility |
+| **🎯 Best Cards For You** | **Dynamic LLM-powered** Indian card recommender (Gemini + live web grounding, Ollama, or OpenAI) with Keep/Upgrade/Close verdicts & instant formula baseline |
 | **✨ AI Advisor (Built-in)** | Multi-turn AI chat grounded in your **anonymized** spend snapshot via **Google Gemini**, **100% offline Ollama**, **OpenAI/OpenRouter**, or **Zero-Key Prompt Export** |
 | **📧 Connect & Import** | Drag-and-drop encrypted PDF upload (works instantly) + optional 1-click Gmail OAuth 2.0 sync |
 

@@ -1170,24 +1170,93 @@ function initBureauForms() {
   });
 }
 
-async function loadRecommendations() {
-  const payload = {
-    monthly_salary: Number(document.getElementById("rec-salary").value || 180000),
-    itr_lakhs: Number(document.getElementById("rec-itr").value || 50),
-    preference: document.getElementById("rec-pref").value,
-    months: state.months,
-  };
-  const res = await fetch("/api/recommendations", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  const grid = document.getElementById("rec-cards-grid");
+async function loadRecommendations(mode = "auto", forceRefresh = false) {
+  const aiBtn = document.getElementById("btn-rec-ai");
+  const fastBtn = document.getElementById("btn-rec-fast");
+  const badge = document.getElementById("rec-mode-badge");
+  const cfgBtn = document.getElementById("btn-rec-config-ai");
 
+  const payload = {
+    monthly_salary: Number(document.getElementById("rec-salary")?.value || 150000),
+    itr_lakhs: Number(document.getElementById("rec-itr")?.value || 25),
+    preference: document.getElementById("rec-pref")?.value || "hybrid",
+    months: state.months,
+    mode,
+    goals: document.getElementById("rec-goals")?.value.trim() || "",
+    use_web_search: Boolean(document.getElementById("rec-web-search")?.checked),
+    force_refresh: forceRefresh,
+  };
+
+  if (mode === "llm") {
+    if (aiBtn) { aiBtn.disabled = true; aiBtn.textContent = "✨ Running Live AI Analysis..."; }
+    if (fastBtn) fastBtn.disabled = true;
+    if (badge) { badge.className = "badge badge-amber"; badge.textContent = "⏳ Querying LLM on your anonymized spend..."; }
+  }
+
+  let res, data;
+  try {
+    res = await fetch("/api/recommendations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    data = await res.json();
+  } catch (err) {
+    showToast("Recommendation request failed: " + err.message, "error");
+    return;
+  } finally {
+    if (aiBtn) { aiBtn.disabled = false; aiBtn.textContent = "✨ Run Dynamic AI Analysis"; }
+    if (fastBtn) fastBtn.disabled = false;
+  }
+
+  if (!res.ok) {
+    const detail = data?.detail || "Dynamic AI analysis failed.";
+    showToast(detail, "error");
+    if (badge) { badge.className = "badge badge-amber"; badge.textContent = "⚠️ AI key needed — configure in AI Advisor"; }
+    if (cfgBtn) cfgBtn.classList.remove("hidden");
+    return;
+  }
+
+  const grid = document.getElementById("rec-cards-grid");
   if (data.error) {
     grid.innerHTML = `<div class="card"><p class="muted">${escapeHtml(data.error)}</p></div>`;
     return;
+  }
+
+  // Update mode badge & AI button state
+  if (badge) {
+    if (data.mode === "llm") {
+      badge.className = "badge badge-green";
+      const webTag = data.used_web_search ? " + Live Web" : "";
+      const cacheTag = data.from_cache ? " (cached)" : "";
+      badge.textContent = `✨ Dynamic AI · ${data.model}${webTag}${cacheTag}`;
+      if (aiBtn) aiBtn.textContent = "↻ Re-run Dynamic AI";
+    } else {
+      badge.className = "badge badge-blue";
+      badge.textContent = data.ai_available
+        ? `⚡ Formula Baseline · Ready for ${data.ai_model || "AI"}`
+        : "⚡ Formula Baseline (Add AI key for dynamic LLM)";
+    }
+  }
+  if (cfgBtn) {
+    cfgBtn.classList.toggle("hidden", Boolean(data.ai_available));
+  }
+
+  // Render Executive Strategy Summary
+  const sumCard = document.getElementById("rec-summary-card");
+  const sumTitle = document.getElementById("rec-summary-title");
+  const sumText = document.getElementById("rec-summary-text");
+  if (sumCard && sumText && data.executive_summary) {
+    sumCard.classList.remove("hidden");
+    if (sumTitle) {
+      sumTitle.textContent =
+        data.mode === "llm"
+          ? `✨ AI Strategy Summary (${data.provider} · ${data.model})`
+          : "⚡ Baseline Strategy Summary";
+    }
+    sumText.textContent = data.executive_summary;
+  } else if (sumCard) {
+    sumCard.classList.add("hidden");
   }
 
   renderRecRoiChart(data.recommendations);
@@ -1197,9 +1266,18 @@ async function loadRecommendations() {
       const eligBadge =
         r.eligibility === "Eligible Today"
           ? "badge-green"
-          : r.eligibility.includes("Spend")
+          : String(r.eligibility || "").includes("Spend")
           ? "badge-amber"
           : "badge-slate";
+      const actionMap = {
+        Keep: "badge-green",
+        Add: "badge-blue",
+        Upgrade: "badge-amber",
+        Close: "badge-red",
+      };
+      const actBadge = r.action
+        ? `<span class="badge ${actionMap[r.action] || "badge-slate"}">${escapeHtml(r.action.toUpperCase())}</span>`
+        : "";
       return `
       <div class="rec-card">
         <div class="rec-card-top">
@@ -1210,6 +1288,7 @@ async function loadRecommendations() {
           <div class="rec-roi">+${fmtINR(r.est_annual_value)}/yr</div>
         </div>
         <div class="rec-meta">
+          ${actBadge}
           <span class="badge ${eligBadge}">${escapeHtml(r.eligibility)}</span>
           <span class="badge badge-blue">${escapeHtml(r.annual_fee)}</span>
         </div>
@@ -1219,7 +1298,30 @@ async function loadRecommendations() {
     })
     .join("");
 
-  document.getElementById("routing-body").innerHTML = data.routing_playbook
+  // Render Dynamic Portfolio Actions (owned cards Keep / Upgrade / Close)
+  const portCard = document.getElementById("rec-portfolio-card");
+  const portBody = document.getElementById("rec-portfolio-body");
+  if (portCard && portBody) {
+    const acts = data.portfolio_actions || [];
+    if (acts.length) {
+      portCard.classList.remove("hidden");
+      const pillClass = { Keep: "badge-green", Upgrade: "badge-amber", Close: "badge-red", Watch: "badge-slate" };
+      portBody.innerHTML = acts
+        .map(
+          (a) => `
+        <tr>
+          <td><strong>${escapeHtml(a.card)}</strong></td>
+          <td><span class="badge ${pillClass[a.action] || "badge-slate"}">${escapeHtml(a.action)}</span></td>
+          <td>${escapeHtml(a.reason)}</td>
+        </tr>`
+        )
+        .join("");
+    } else {
+      portCard.classList.add("hidden");
+    }
+  }
+
+  document.getElementById("routing-body").innerHTML = (data.routing_playbook || [])
     .map(
       (row) => `
       <tr>
@@ -1229,6 +1331,10 @@ async function loadRecommendations() {
       </tr>`
     )
     .join("");
+
+  if (mode === "llm") {
+    showToast(`Dynamic AI recommendations updated using ${data.model}!`, "success");
+  }
 }
 
 function renderRecRoiChart(recs) {
@@ -1535,7 +1641,11 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("rec-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    loadRecommendations();
+    loadRecommendations("baseline", false);
+  });
+
+  document.getElementById("btn-rec-ai")?.addEventListener("click", () => {
+    loadRecommendations("llm", true);
   });
 
   initUploadForm();

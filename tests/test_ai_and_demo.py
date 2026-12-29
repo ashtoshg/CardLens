@@ -199,3 +199,87 @@ def test_web_ai_and_demo_endpoints_smoke():
     assert r_demo.status_code == 200
     assert "has_demo" in r_demo.json()
 
+
+def test_compute_llm_recommendations_gemini_structured_json():
+    import json
+    from web.recommender import compute_llm_recommendations
+
+    fake_json = {
+        "executive_summary": "Consolidate onto Regalia Gold + HSBC Live+ to net ₹42,000/yr with minimal fees.",
+        "recommendations": [
+            {
+                "card": "HSBC Live+",
+                "issuer": "HSBC",
+                "role": "10% Dining & Groceries",
+                "action": "Keep",
+                "annual_fee": "₹999 + GST",
+                "eligibility": "Eligible Today",
+                "est_annual_value": 10800,
+                "best_redemption": "Auto statement credit",
+                "why": "Covers ₹1.2L/yr dining and grocery spend at 10%.",
+            },
+            {
+                "card": "HDFC Diners Club Black Metal",
+                "issuer": "HDFC",
+                "role": "Core Travel & SmartBuy",
+                "action": "Upgrade",
+                "annual_fee": "₹10,000 + GST (waived ₹8L)",
+                "eligibility": "Spend Upgrade (₹5L/6mo)",
+                "est_annual_value": 34000,
+                "best_redemption": "SmartBuy Flights ₹1/pt",
+                "why": "Maximizes travel and voucher yield.",
+            },
+        ],
+        "portfolio_actions": [
+            {"card": "HDFC Regalia Gold", "action": "Upgrade", "reason": "Pitch DCB Metal once spend hits ₹5L/6M."},
+            {"card": "Axis Amex Privilege", "action": "Close", "reason": "Zero spend and redundant with existing LTF cards."},
+        ],
+        "routing_playbook": [
+            {"category": "Dining & Groceries", "card": "HSBC Live+", "rate": "10%"},
+            {"category": "Flights & Hotels", "card": "HDFC DCB Metal", "rate": "10%–33%"},
+        ],
+    }
+
+    fake_interaction = MagicMock()
+    fake_interaction.output_text = json.dumps(fake_json)
+    fake_client = MagicMock()
+    fake_client.interactions.create.return_value = fake_interaction
+
+    fake_cfg = {
+        "provider": "gemini",
+        "model": "gemini-4-hydrogen",
+        "api_key": "test-key",
+        "base_url": "",
+        "has_key": True,
+        "key_source": "env",
+    }
+    with (
+        patch("web.recommender.get_ai_settings", return_value=fake_cfg),
+        patch("google.genai.Client", return_value=fake_client),
+    ):
+        res = compute_llm_recommendations(
+            context_text="Total Net Spend: ₹850,000",
+            ltm_by_category={"Dining & Food Delivery": 120000, "Travel - Flights": 150000},
+            local_upi_qr_annual=40000,
+            monthly_salary=180000,
+            itr_lakhs=40.0,
+            preference="hybrid",
+            goals="Planning Europe trip and term insurance",
+            use_web_search=True,
+        )
+
+    assert res["mode"] == "llm"
+    assert res["provider"] == "gemini"
+    assert res["used_web_search"] is True
+    assert len(res["recommendations"]) == 2
+    assert res["recommendations"][0]["action"] == "Keep"
+    assert len(res["portfolio_actions"]) == 2
+    assert res["portfolio_actions"][1]["action"] == "Close"
+    assert len(res["routing_playbook"]) == 2
+
+    call_kwargs = fake_client.interactions.create.call_args.kwargs
+    assert call_kwargs["store"] is False
+    assert call_kwargs["response_format"]["mime_type"] == "application/json"
+    assert call_kwargs["tools"] == [{"type": "google_search"}]
+
+
