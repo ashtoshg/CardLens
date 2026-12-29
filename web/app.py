@@ -1167,7 +1167,7 @@ def api_recommendations(req: RecommendationRequest) -> dict[str, Any]:
     # Always ground annual card recommendations in Last 12 Months (annualized if <12M of data exist),
     # so changing the Dashboard 6M/24M/All filter never distorts annual ROI or fee-waiver thresholds.
     effective_months = 12
-    ov = api_overview(months=effective_months)
+    ov = api_overview(months=effective_months, refresh=False)
     if ov.get("empty"):
         return {"error": "No transactions loaded yet. Upload statement PDFs, try Demo Mode, or connect Gmail first."}
     actual_months = len(ov.get("monthly_trend") or [])
@@ -1800,7 +1800,7 @@ class AIChatRequest(BaseModel):
 
 
 def _gather_ai_context(months: int = 12) -> tuple[str, dict[str, Any]]:
-    ov = api_overview(months=months)
+    ov = api_overview(months=months, refresh=False)
     pts = None
     aud = None
     cred = None
@@ -1810,7 +1810,7 @@ def _gather_ai_context(months: int = 12) -> tuple[str, dict[str, Any]]:
         except Exception:
             pts = None
         try:
-            aud = api_reward_audit(refresh=False)
+            aud = api_reward_audit(months_per_card=5, refresh=False)
         except Exception:
             aud = None
         try:
