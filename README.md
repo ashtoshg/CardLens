@@ -36,10 +36,12 @@ It decrypts password-protected monthly statement PDFs locally in memory, maps ev
 | **🧾 Transactions** | Searchable, filterable ledger of every parsed debit & refund with 1-click CSV export |
 | **💎 Reward Points** | Tracks unredeemed points & INR valuation parsed straight from statement PDFs |
 | **🛡️ Reward Audit** | Verifies bank reward credits against policy rules (`config/card_policies.yaml`), flags shortfalls, and drafts claim emails |
-| **📈 Credit Score** | Parses CIBIL, Experian, CRIF High Mark & Equifax PDF reports locally; tracks hard enquiries & utilization |
-| **🎯 Best Cards For You** | **Dynamic LLM-powered** Indian card recommender (Gemini + live web grounding, Ollama, or OpenAI) with Keep/Upgrade/Close verdicts & instant formula baseline |
-| **✨ Ask AI Drawer** | Global slide-over AI Advisor accessible on **every tab** with context-aware prompts via **Google Gemini** (`4 Hydrogen / Neon / Carbon / 3.5 Flash-Lite`), **100% offline Ollama**, **OpenAI/OpenRouter**, or **Zero-Key Prompt Copy** |
-| **📧 Connect & Import** | Drag-and-drop encrypted PDF upload (works instantly) + optional 1-click Gmail OAuth 2.0 sync |
+| **📈 Credit Score** | Parses CIBIL, Experian, CRIF High Mark & Equifax PDFs locally into a **5-Factor Scorecard** (DPD payment history, shared-limit deduplicated utilization, overall vs. active credit age, **Secured vs. Unsecured credit mix**, and cross-bureau deduplicated hard enquiries) |
+| **🎯 Best Cards For You** | **Dynamic LLM-powered** Indian card recommender grounded in your **Last 12 Months (annualized)** spend (Gemini + optional live web search, Ollama, or OpenAI) with Keep/Upgrade/Close verdicts & instant formula baseline |
+| **✨ Ask AI Drawer (`⌘K`)** | Global slide-over AI Advisor available on **every tab** with context-aware prompts, **live dynamic model discovery**, **Google Gemini** (`store=False`), **100% offline Ollama**, **OpenAI/OpenRouter**, or **Zero-Key Prompt Copy** |
+| **📧 Connect & Import** | Drag-and-drop encrypted PDF upload (works instantly) + optional 1-click Gmail OAuth 2.0 sync + missing statement coverage checker |
+
+**Highlights:** Built-in **Dark & Light Mode** (auto-matches system theme), **clean per-tab URLs** (`/credit-score`, `/best-cards`, `/reward-audit`, etc. — reload & Back/Forward safe), and **1-click Synthetic Demo Mode**.
 
 **Supported Indian Issuers:** HDFC Bank, ICICI Bank, Axis Bank, SBI Card, HSBC India, IDFC FIRST Bank, IndusInd Bank, PNB, Yes Bank, Kotak, OneCard, Amex India *(plus Gemini fallback extraction for unfamiliar layouts)*.
 
@@ -54,10 +56,18 @@ CardLens is completely self-contained and runs anywhere with **Python 3.10+** or
 If you use an AI coding assistant with terminal access (**Claude Code**, **Gemini CLI**, **OpenAI Codex**, **Cursor**, **Windsurf**, etc.), just paste this prompt — you don't need to run a single command manually:
 
 ```text
-Clone https://github.com/ashtoshg/cardlens.git into a local folder named "cardlens", create a Python 3 virtual environment (.venv), install requirements.txt, run pytest to verify the setup, and start the CardLens web dashboard at http://127.0.0.1:8000. Never commit any PDFs, databases, or secrets. Once running, give me the local URL and guide me to try Demo Mode, upload my first statement PDF, or configure my AI Advisor API key.
+Clone https://github.com/ashtoshg/cardlens.git into a local folder named
+"cardlens", create a Python 3 virtual environment (.venv), install
+requirements.txt, run pytest to verify the setup, and start the CardLens
+web dashboard at http://127.0.0.1:8000.
+
+Never commit any PDFs, databases, or secrets.
+
+Once running, give me the local URL and guide me to try Demo Mode, upload
+my first statement PDF, or configure my AI Advisor API key.
 ```
 
-> **Note:** Regular browser-only chats (**ChatGPT web, Claude.ai web, Gemini web**) don't have access to your computer's terminal to run local commands — if you only use browser chat, follow **Option 2** or **Option 3** below (it takes ~60 seconds), and you can still use **📋 Copy Prompt (No Key)** inside CardLens to analyze your anonymized spend in any browser chat!
+> **Note:** Regular browser-only chats (**ChatGPT web, Claude.ai web, Gemini web**) don't have access to your computer's terminal to run local commands — if you only use browser chat, follow **Option 2** or **Option 3** below (it takes ~60 seconds), and you can still use **📋 Copy Prompt** inside the **✨ Ask AI** drawer to analyze your anonymized spend in any browser chat!
 
 ### Option 2: Local Python (Fastest Manual Setup — 60 seconds)
 
@@ -120,16 +130,16 @@ Open **[http://127.0.0.1:8000](http://127.0.0.1:8000)**. Your SQLite DB (`data/`
 
 ## Setting Up the Built-In AI Advisor
 
-Click **✨ Ask AI** in the top header bar (or **⚙️ AI Model & Key** inside **Best Cards For You**) and pick whichever option fits your privacy & budget preference:
+Click **✨ Ask AI** (`⌘K` / `Ctrl+K`) in the top header bar — or **⚙️ AI Model & Key** inside **Best Cards For You** — and pick whichever option fits your privacy & budget preference:
 
 ### Option A: Google Gemini API (Recommended — Free Tier Available)
 1. Get a free API key from [Google AI Studio](https://aistudio.google.com/apikey).
-2. Either paste it inside CardLens (**✨ Ask AI → ⚙️ Model & Key → Save Locally**), **or** set an environment variable before launching:
+2. Paste it inside CardLens (**✨ Ask AI → ⚙️ Model & Key → Save Locally**), **or** set an environment variable before launching:
    ```bash
    export GEMINI_API_KEY="your-key-here"
    ./start.sh
    ```
-3. Pick your model from the dropdown (**`gemini-4-hydrogen`**, **`gemini-4-neon`**, **`gemini-4-carbon`**, **`gemini-3.5-flash-lite`**, **`gemini-3.1-flash-lite`**, or any custom model ID). CardLens uses the official `google-genai` Interactions API with **`store=False`** so your anonymized financial summary is not retained server-side.
+3. Click **↻** next to the Model dropdown to **dynamically fetch all live Gemini models** available to your API key (or choose `Custom model ID...`). CardLens uses the official `google-genai` Interactions API with **`store=False`** so your anonymized financial summary is not retained server-side.
 
 ### Option B: 100% Offline Local AI via Ollama (Zero Cloud Calls)
 1. Install [Ollama](https://ollama.com/) and pull a local model:
@@ -137,13 +147,13 @@ Click **✨ Ask AI** in the top header bar (or **⚙️ AI Model & Key** inside 
    ollama pull llama3.2   # or: ollama pull qwen2.5:7b
    ollama serve
    ```
-2. In CardLens **✨ AI Advisor → ⚙️ AI Settings**, pick **Ollama (100% Offline Local)**, keep `http://localhost:11434/v1`, and click **Save AI Config Locally**. No API key needed — zero bytes ever leave your computer.
+2. In CardLens (**✨ Ask AI → ⚙️ Model & Key**), pick **Ollama (100% Offline Local)**, keep `http://localhost:11434/v1`, click **↻** to auto-detect your locally pulled models, and click **Save Locally**. No API key needed — zero bytes ever leave your computer.
 
 ### Option C: OpenAI / OpenRouter / Groq (Any OpenAI-Compatible API)
-In **⚙️ AI Settings**, choose **OpenAI / OpenRouter / Groq**, set the base URL (e.g. `https://api.openai.com/v1` or `https://openrouter.ai/api/v1`), model name, and API key (or set `OPENAI_API_KEY`).
+In **✨ Ask AI → ⚙️ Model & Key**, choose **OpenAI / OpenRouter / Groq**, set the base URL (e.g. `https://api.openai.com/v1` or `https://openrouter.ai/api/v1`), paste your API key (or set `OPENAI_API_KEY`), click **↻** to load live models, and click **Save Locally**.
 
 ### Option D: Zero API Key Mode
-Click **📋 Copy Prompt (No Key)** in the **✨ AI Advisor** tab to copy a clean, PII-stripped spend summary and paste it straight into ChatGPT, Gemini, or Claude in your browser.
+Click **📋 Copy Prompt** inside the **✨ Ask AI** drawer to copy a clean, PII-stripped spend summary and paste it straight into ChatGPT, Gemini, or Claude in your browser.
 
 ---
 
@@ -206,9 +216,9 @@ If you also want automated daily Gmail → SQLite → Google Sheets syncing:
 ├── CONTRIBUTING.md                   # Contributor guide & zero-PII PR rules
 ├── secrets/
 │   └── config.example.yaml           # Safe config template (real secrets/config.yaml is gitignored)
-├── src/                              # PDF decryption, bank/statement/alert parsers, categorizer, SQLite & Sheets sync
-├── web/                              # FastAPI backend (app.py, ai_chat.py, demo_data.py, reward_auditor.py, recommender.py, credit_bureau.py)
-│   └── static/                       # Zero-build Vanilla HTML/CSS/JS frontend (Chart.js)
+├── src/                              # PDF decryption, bank/statement/alert parsers & SQLite sync
+├── web/                              # FastAPI backend (app, ai_chat, credit_bureau, recommender, audit)
+│   └── static/                       # Zero-build Vanilla HTML/CSS/JS frontend (Dark/Light + Chart.js)
 ├── scripts/
 │   ├── check_pii.py                  # Automated PII & secret leak scanner
 │   ├── export_cloud_secrets.sh       # Helper for GitHub Actions secrets
