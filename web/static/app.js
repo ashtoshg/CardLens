@@ -75,6 +75,36 @@ const VIEW_META = {
   connect: ["Connect & Import", "Connect Gmail via OAuth 2.0 or drag-and-drop password-protected statement PDFs"],
 };
 
+const VIEW_TO_PATH = {
+  overview: "/",
+  journey: "/journey",
+  insights: "/insights",
+  transactions: "/transactions",
+  points: "/points",
+  audit: "/reward-audit",
+  credit: "/credit-score",
+  recommender: "/best-cards",
+  connect: "/connect",
+};
+
+const PATH_TO_VIEW = {
+  "/": "overview",
+  "/dashboard": "overview",
+  "/journey": "journey",
+  "/insights": "insights",
+  "/transactions": "transactions",
+  "/points": "points",
+  "/reward-audit": "audit",
+  "/credit-score": "credit",
+  "/best-cards": "recommender",
+  "/connect": "connect",
+};
+
+function viewFromLocation() {
+  const cleanPath = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
+  return PATH_TO_VIEW[cleanPath] || "overview";
+}
+
 function fmtINR(n) {
   const num = Number(n || 0);
   return "₹" + Math.round(num).toLocaleString("en-IN");
@@ -103,7 +133,8 @@ function showToast(msg, type = "info") {
   setTimeout(() => el.classList.add("hidden"), 6000);
 }
 
-function switchView(viewName) {
+function switchView(viewName, { pushHistory = true } = {}) {
+  if (!VIEW_META[viewName]) viewName = "overview";
   state.currentView = viewName;
   document.querySelectorAll(".nav-item").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === viewName);
@@ -114,11 +145,20 @@ function switchView(viewName) {
   const [title, sub] = VIEW_META[viewName] || ["CardLens", ""];
   document.getElementById("page-title").textContent = title;
   document.getElementById("page-subtitle").textContent = sub;
+  document.title = `${title} — CardLens`;
+
+  if (pushHistory && window.history?.pushState) {
+    const targetPath = VIEW_TO_PATH[viewName] || "/";
+    const curPath = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
+    if (curPath !== targetPath) {
+      window.history.pushState({ view: viewName }, "", targetPath);
+    }
+  }
 
   // Show the 6M/12M/24M/All window picker ONLY on views that actually filter by it
   const wp = document.getElementById("window-picker");
   if (wp) {
-    const usesWindow = viewName === "overview" || viewName === "insights" || viewName === "recommender";
+    const usesWindow = viewName === "overview" || viewName === "insights";
     wp.classList.toggle("hidden", !usesWindow);
   }
 
@@ -947,9 +987,19 @@ async function loadCreditScore() {
       `Application Readiness: <span class="badge badge-${h.apply_color}">${escapeHtml(h.apply_label)}</span>`;
     const parts = [
       h.apply_advice,
-      h.utilization_pct ? `Utilization: ${h.utilization_pct}%` : null,
-      h.total_limit ? `Bureau Limit: ${fmtINR(h.total_limit)}` : null,
-      h.oldest_account_date ? `Oldest Account: ${h.oldest_account_date} (Never close!)` : null,
+      h.total_limit > 0
+        ? `Utilization: ${h.utilization_pct}% of ${fmtINR(h.total_limit)} active limit`
+        : h.utilization_pct
+        ? `Utilization: ${h.utilization_pct}%`
+        : null,
+      (h.secured_accounts || h.unsecured_accounts)
+        ? `Mix: ${h.secured_accounts} Secured / ${h.unsecured_accounts} Unsecured`
+        : null,
+      h.oldest_active_date
+        ? `Oldest Active: ${h.oldest_active_date} (Never close!)`
+        : h.oldest_account_date
+        ? `Oldest Account: ${h.oldest_account_date}`
+        : null,
       `Late Payments: ${h.late_payments || 0}`,
     ].filter(Boolean);
     document.getElementById("credit-health-details").textContent = parts.join(" · ");
@@ -1237,7 +1287,7 @@ async function loadRecommendations(mode = "auto", forceRefresh = false) {
     monthly_salary: Number(document.getElementById("rec-salary")?.value || 150000),
     itr_lakhs: Number(document.getElementById("rec-itr")?.value || 25),
     preference: document.getElementById("rec-pref")?.value || "hybrid",
-    months: state.months,
+    months: 12,
     mode,
     goals: document.getElementById("rec-goals")?.value.trim() || "",
     use_web_search: Boolean(document.getElementById("rec-web-search")?.checked),
@@ -1663,9 +1713,6 @@ document.addEventListener("DOMContentLoaded", () => {
       p.classList.add("active");
       state.months = Number(p.dataset.months);
       await loadOverview();
-      if (document.getElementById("view-recommender").classList.contains("active")) {
-        await loadRecommendations();
-      }
     });
   });
 
@@ -1722,7 +1769,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const urlParams = new URLSearchParams(window.location.search);
   if (urlParams.get("connected")) {
     showToast(`Gmail connected: ${urlParams.get("connected")} — fetching statements in the background...`, "success");
-    window.history.replaceState({}, "", "/");
+    window.history.replaceState({}, "", window.location.pathname || "/");
   }
 
   // Wire up Gmail Connect button with selected journey_start month
@@ -1818,7 +1865,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
   initAiAdvisor();
   initDemoMode();
-  switchView("overview");
+
+  const initialView = viewFromLocation();
+  if (window.history?.replaceState) {
+    window.history.replaceState({ view: initialView }, "", VIEW_TO_PATH[initialView] || "/");
+  }
+  window.addEventListener("popstate", (e) => {
+    const nextView = e.state?.view || viewFromLocation();
+    switchView(nextView, { pushHistory: false });
+  });
+
+  switchView(initialView, { pushHistory: false });
   loadOverview();
   pollSyncStatusOnce();
 });

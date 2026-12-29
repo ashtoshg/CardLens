@@ -478,16 +478,21 @@ def build_anonymized_context(
 
     # Reward Points
     if points_data and points_data.get("cards"):
+        tot_val = points_data.get("total_value_inr") or points_data.get("total_estimated_value_inr") or 0
         lines.append("\n## Unredeemed Reward Points")
         lines.append(
-            f"Total Estimated Value: ₹{points_data.get('total_estimated_value_inr', 0):,.0f} "
+            f"Total Estimated Value: ₹{tot_val:,.0f} "
             f"across {len(points_data['cards'])} cards"
         )
         for c in points_data["cards"]:
-            if (c.get("points") or 0) > 0:
+            pts = c.get("closing") if c.get("closing") is not None else c.get("points", 0)
+            val = c.get("est_value_inr") if c.get("est_value_inr") is not None else c.get("estimated_value_inr", 0)
+            cname = c.get("card_name") or c.get("card") or ""
+            stmt = c.get("statement_date") or c.get("statement_month") or ""
+            if (pts or 0) > 0:
                 lines.append(
-                    f"- {c.get('card')}: {c.get('points'):,.0f} pts "
-                    f"(est. ₹{c.get('estimated_value_inr', 0):,.0f}, stmt {c.get('statement_month', '')})"
+                    f"- {cname}: {pts:,.0f} pts "
+                    f"(est. ₹{val:,.0f}, stmt {stmt})"
                 )
 
     # Reward Audit
@@ -495,25 +500,32 @@ def build_anonymized_context(
         s = audit_data["summary"]
         lines.append("\n## Reward Audit Summary")
         lines.append(
-            f"Audited cycles: {s.get('total_cycles', 0)} | Verified: {s.get('verified', 0)} "
-            f"| Shortfalls: {s.get('shortfalls', 0)} | Total Claimable: ₹{s.get('total_claimable_inr', 0):,.0f}"
+            f"Audited cycles: {s.get('audited', s.get('total_cycles', 0))} | Verified: {s.get('verified', 0)} "
+            f"| Shortfalls: {s.get('shortfalls', 0)} | Total Claimable: ₹{s.get('potential_claim_inr', s.get('total_claimable_inr', 0)):,.0f}"
         )
 
     # Credit Score Summary (high-level numbers only, NO PAN/report filenames)
-    if credit_data and credit_data.get("bureaus"):
-        lines.append("\n## Credit Bureau Snapshot")
-        for b in credit_data["bureaus"]:
-            if b.get("latest_score"):
+    bureau_list = (credit_data or {}).get("bureau_cards") or (credit_data or {}).get("bureaus") or []
+    if bureau_list:
+        scored = [b for b in bureau_list if b.get("score") or b.get("latest_score")]
+        if scored:
+            lines.append("\n## Credit Bureau Snapshot")
+            for b in scored:
+                sc = b.get("score") or b.get("latest_score")
+                dt = b.get("report_date") or b.get("latest_date") or "?"
                 lines.append(
-                    f"- {b.get('bureau')}: {b.get('latest_score')} "
-                    f"(as of {b.get('latest_date', '?')}, late marks: {b.get('late_payments', 0)})"
+                    f"- {b.get('bureau')}: {sc} "
+                    f"(as of {dt}, late marks: {b.get('late_payments', 0)})"
                 )
-        enq = credit_data.get("enquiries_summary") or {}
-        if enq:
-            lines.append(
-                f"- Hard Enquiries: {enq.get('last_3m', 0)} in 3M, "
-                f"{enq.get('last_6m', 0)} in 6M, {enq.get('last_12m', 0)} in 12M"
-            )
+            h = (credit_data or {}).get("health") or {}
+            if h:
+                lines.append(
+                    f"- Utilization: {h.get('utilization_pct', 0)}% "
+                    f"(₹{h.get('total_balance', 0):,.0f} of ₹{h.get('total_limit', 0):,.0f} active limit) "
+                    f"| Credit Mix: {h.get('secured_accounts', 0)} Secured / {h.get('unsecured_accounts', 0)} Unsecured "
+                    f"| Credit Age: {h.get('credit_age_years', 0)} yrs (oldest active: {h.get('oldest_active_date', 'N/A')}) "
+                    f"| Hard Enquiries: {h.get('enquiries_6m', 0)} in 6M, {h.get('enquiries_12m', 0)} in 12M"
+                )
 
     # Optional non-PII profile context from local data/banking_profile.yaml (explicitly excludes employer/names/last4)
     profile_path = (db_path.parent if db_path else PROJECT_ROOT / "data") / "banking_profile.yaml"

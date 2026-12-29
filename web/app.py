@@ -194,6 +194,15 @@ def _compute_fetch_window(account_email: str, requested_journey_start: str = "")
 
 
 @app.get("/", response_class=HTMLResponse)
+@app.get("/dashboard", response_class=HTMLResponse)
+@app.get("/journey", response_class=HTMLResponse)
+@app.get("/insights", response_class=HTMLResponse)
+@app.get("/transactions", response_class=HTMLResponse)
+@app.get("/points", response_class=HTMLResponse)
+@app.get("/reward-audit", response_class=HTMLResponse)
+@app.get("/credit-score", response_class=HTMLResponse)
+@app.get("/best-cards", response_class=HTMLResponse)
+@app.get("/connect", response_class=HTMLResponse)
 def serve_index() -> HTMLResponse:
     index_path = STATIC_DIR / "index.html"
     return HTMLResponse(index_path.read_text(encoding="utf-8"))
@@ -1155,11 +1164,21 @@ class RecommendationRequest(BaseModel):
 
 @app.post("/api/recommendations")
 def api_recommendations(req: RecommendationRequest) -> dict[str, Any]:
-    ov = api_overview(months=req.months)
+    # Always ground annual card recommendations in Last 12 Months (annualized if <12M of data exist),
+    # so changing the Dashboard 6M/24M/All filter never distorts annual ROI or fee-waiver thresholds.
+    effective_months = 12
+    ov = api_overview(months=effective_months)
     if ov.get("empty"):
         return {"error": "No transactions loaded yet. Upload statement PDFs, try Demo Mode, or connect Gmail first."}
-    cat_dict = {c["category"]: c["net"] for c in ov["categories"]}
-    local_upi = ov["kpis"].get("local_upi_qr_spend", 0.0)
+    actual_months = len(ov.get("monthly_trend") or [])
+    annual_scale = (12.0 / actual_months) if (1 <= actual_months < 12) else 1.0
+    basis_label = (
+        f"Annualized from {actual_months} months"
+        if annual_scale > 1.0
+        else "Last 12 Months"
+    )
+    cat_dict = {c["category"]: round(float(c["net"]) * annual_scale, 2) for c in ov["categories"]}
+    local_upi = round(float(ov["kpis"].get("local_upi_qr_spend", 0.0)) * annual_scale, 2)
     owned_cards = [str(c.get("card") or c.get("bank") or "") for c in ov.get("cards") or []]
     ai_st = get_public_ai_status()
 
@@ -1167,13 +1186,13 @@ def api_recommendations(req: RecommendationRequest) -> dict[str, Any]:
 
     goals_hash = _hashlib.sha256((req.goals or "").strip().lower().encode("utf-8")).hexdigest()[:10]
     cache_key = (
-        f"llm_rec:{req.months}:{req.monthly_salary}:{round(req.itr_lakhs, 1)}:"
+        f"llm_rec:{effective_months}:{req.monthly_salary}:{round(req.itr_lakhs, 1)}:"
         f"{req.preference}:{int(req.use_web_search)}:{goals_hash}"
     )
 
     if req.mode == "llm":
         try:
-            ctx_text, _ = _gather_ai_context(months=req.months)
+            ctx_text, _ = _gather_ai_context(months=effective_months)
             result = get_or_compute_cached(
                 DB_PATH,
                 cache_key,
@@ -1190,6 +1209,7 @@ def api_recommendations(req: RecommendationRequest) -> dict[str, Any]:
                 force_refresh=req.force_refresh,
             )
             result["ai_available"] = ai_st["has_key"]
+            result["basis_label"] = basis_label
             return result
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -1216,6 +1236,7 @@ def api_recommendations(req: RecommendationRequest) -> dict[str, Any]:
                     cached_res = _json.loads(row["payload_json"])
                     cached_res["ai_available"] = ai_st["has_key"]
                     cached_res["from_cache"] = True
+                    cached_res["basis_label"] = basis_label
                     return cached_res
             finally:
                 conn.close()
@@ -1233,6 +1254,7 @@ def api_recommendations(req: RecommendationRequest) -> dict[str, Any]:
     baseline["ai_available"] = ai_st["has_key"]
     baseline["ai_provider"] = ai_st["provider"]
     baseline["ai_model"] = ai_st["model"]
+    baseline["basis_label"] = basis_label
     return baseline
 
 

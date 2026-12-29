@@ -360,3 +360,200 @@ def test_sbi_calendar_month_caps_exclusions_and_wow_sapphiro_hsbc_policies():
     )
     assert hsbc_pts == 1200.0
 
+
+def test_credit_score_5factor_mix_shared_limits_dpd_and_enq_dedup(tmp_path):
+    import sqlite3
+    from datetime import date, timedelta
+    from web.credit_bureau import (
+        BureauEnquiry,
+        get_credit_score_dashboard,
+        parse_bureau_pdf_text,
+        save_bureau_report,
+    )
+
+    recent_d1 = (date.today() - timedelta(days=30)).isoformat()
+    recent_d2 = (date.today() - timedelta(days=29)).isoformat()
+    ddmmyyyy_1 = f"{recent_d1[8:10]}-{recent_d1[5:7]}-{recent_d1[0:4]}"
+    ddmmyyyy_2 = f"{recent_d2[8:10]}-{recent_d2[5:7]}-{recent_d2[0:4]}"
+    today_ddmmyyyy = date.today().strftime("%d-%m-%Y")
+
+    # Synthetic CIBIL with 2 shared-limit HDFC active cards, 1 active FD-backed Secured CC,
+    # 1 closed Education Loan (oldest overall), and 1 DPD=30 mark on a closed card.
+    cibil_text = f"""
+    CIBIL REPORT
+    Date: {today_ddmmyyyy}
+    CIBIL SCORE
+    775
+    ACCOUNT INFORMATION
+    HDFC BANK            Credit Card   1000000000001   Individual
+    (MEMBER NAME)        (ACCOUNT TYPE) (ACCOUNT NUMBER)     (OWNERSHIP)
+    ACCOUNT DETAILS
+    CREDIT LIMIT         500000        RATE OF INTEREST      -
+    HIGH CREDIT          40000         REPAYMENT TENURE      -
+    CURRENT BALANCE      20000         EMI AMOUNT            -
+    AMOUNT OVERDUE       0             ACTUAL PAYMENT AMOUNT -
+    DATES
+    DATE OPENED/DISBURSED 10-05-2024   DATE OF LAST PAYMENT  01-09-2026
+    DATE CLOSED          -             DATE REPORTED AND CERTIFIED {today_ddmmyyyy}
+    PAYMENT HISTORY(UP TO 36 MONTHS)
+      MONTH/YEAR DEC NOV OCT SEP AUG JUL JUN MAY APR MAR FEB JAN
+        2026    -   -   -   0   0   0   0   0   0   0   0   0
+    COLLATERAL                         DEFAULT STATUS
+    VALUE OF COLLATERAL  -             SUIT FILED / WILFUL DEFAULT -
+    TYPE OF COLLATERAL   -             CREDIT FACILITY STATUS -
+
+    HDFC BANK            Credit Card   1000000000002   Individual
+    (MEMBER NAME)        (ACCOUNT TYPE) (ACCOUNT NUMBER)     (OWNERSHIP)
+    ACCOUNT DETAILS
+    CREDIT LIMIT         500000        RATE OF INTEREST      -
+    HIGH CREDIT          15000         REPAYMENT TENURE      -
+    CURRENT BALANCE      5000          EMI AMOUNT            -
+    AMOUNT OVERDUE       0             ACTUAL PAYMENT AMOUNT -
+    DATES
+    DATE OPENED/DISBURSED 15-08-2025   DATE OF LAST PAYMENT  01-09-2026
+    DATE CLOSED          -             DATE REPORTED AND CERTIFIED {today_ddmmyyyy}
+    PAYMENT HISTORY(UP TO 36 MONTHS)
+      MONTH/YEAR DEC NOV OCT SEP AUG JUL JUN MAY APR MAR FEB JAN
+        2026    -   -   -   0   0   0   0   0   0   0   0   0
+    COLLATERAL                         DEFAULT STATUS
+    VALUE OF COLLATERAL  -             SUIT FILED / WILFUL DEFAULT -
+    TYPE OF COLLATERAL   -             CREDIT FACILITY STATUS -
+
+    DEMO BANK            Secured Credit Card 2000000000003   Individual
+    (MEMBER NAME)        (ACCOUNT TYPE) (ACCOUNT NUMBER)     (OWNERSHIP)
+    ACCOUNT DETAILS
+    CREDIT LIMIT         100000        RATE OF INTEREST      -
+    HIGH CREDIT          10000         REPAYMENT TENURE      -
+    CURRENT BALANCE      5000          EMI AMOUNT            -
+    AMOUNT OVERDUE       0             ACTUAL PAYMENT AMOUNT -
+    DATES
+    DATE OPENED/DISBURSED 01-02-2026   DATE OF LAST PAYMENT  -
+    DATE CLOSED          -             DATE REPORTED AND CERTIFIED {today_ddmmyyyy}
+    PAYMENT HISTORY(UP TO 36 MONTHS)
+      MONTH/YEAR DEC NOV OCT SEP AUG JUL JUN MAY APR MAR FEB JAN
+        2026    -   -   -   0   0   0   0   0   0   0   -   -
+    COLLATERAL                         DEFAULT STATUS
+    VALUE OF COLLATERAL  -             SUIT FILED / WILFUL DEFAULT -
+    TYPE OF COLLATERAL   -             CREDIT FACILITY STATUS -
+
+    STATE LOAN BANK      Education Loan 3000000000004   Individual
+    (MEMBER NAME)        (ACCOUNT TYPE) (ACCOUNT NUMBER)     (OWNERSHIP)
+    ACCOUNT DETAILS
+    CREDIT LIMIT         -             RATE OF INTEREST      8.50
+    SANCTIONED AMOUNT    600000        REPAYMENT TENURE      120
+    CURRENT BALANCE      0             EMI AMOUNT            5000
+    AMOUNT OVERDUE       0             ACTUAL PAYMENT AMOUNT 0
+    DATES
+    DATE OPENED/DISBURSED 01-08-2019   DATE OF LAST PAYMENT  01-10-2024
+    DATE CLOSED          15-10-2024    DATE REPORTED AND CERTIFIED 31-10-2024
+    PAYMENT HISTORY(UP TO 36 MONTHS)
+      MONTH/YEAR DEC NOV OCT SEP AUG JUL JUN MAY APR MAR FEB JAN
+        2024    -   -   0   0   0   0   0   0   0   0   0   0
+    COLLATERAL                         DEFAULT STATUS
+    VALUE OF COLLATERAL  -             SUIT FILED / WILFUL DEFAULT -
+    TYPE OF COLLATERAL   -             CREDIT FACILITY STATUS -
+    END OF CREDIT INFORMATION
+    """
+
+    rep_cibil, _ = parse_bureau_pdf_text(cibil_text, filename="cibil_test.pdf")
+    assert rep_cibil is not None
+    assert rep_cibil.total_accounts == 4
+    assert rep_cibil.active_accounts == 3
+    assert rep_cibil.secured_accounts == 1
+    assert rep_cibil.unsecured_accounts == 2
+    # Two HDFC cards share ₹5,00,000 -> deduped active limit = 5,00,000 + 1,00,000 = 6,00,000
+    # Closed Education Loan (₹6L sanctioned) MUST NOT inflate revolving limit!
+    assert rep_cibil.total_limit == 600000.0
+    assert rep_cibil.total_balance == 30000.0
+    assert rep_cibil.utilization_pct == 5.0
+    assert rep_cibil.oldest_account_date == "2019-08-01"
+    assert rep_cibil.oldest_active_date == "2024-05-10"
+    assert rep_cibil.late_payments == 0
+    assert rep_cibil.on_time_months == 35
+
+    # Synthetic Experian with key-value CREDIT ENQUIRIES pulling the SAME bank 1 day later
+    exp_text = f"""
+    Experian Credit Report
+    Report Created: {today_ddmmyyyy}
+    YOUR EXPERIAN CREDIT SCORE
+    840
+    CREDIT ACCOUNT DETAILS
+    SECURED CREDIT CARD     DEMO BANK                        Acct 1
+      Account Number    2000000000003 Date Reported 20260909 Credit Limit Amt 1,00,000
+      Date Opened       01-02-2026 Loan Type              EMI                -
+      Date Closed       -       Account Status    ACTIVE  Repayment Tenure   0
+      Current Balance   5,000   Principal Write-off -
+      Amount Overdue    0       Settlement Amt     -
+      DPD Dec Nov Oct Sep Aug Jul Jun May Apr Mar Feb Jan
+      2026 0 0 0 0 0
+    CREDIT ENQUIRIES
+      Search Type Credit Card
+      Credit Institution Name Axis Bank
+      Application date {ddmmyyyy_2}
+      Amount applied for 1,00,000
+    CONTACTING US
+    """
+    rep_exp, enqs_exp = parse_bureau_pdf_text(exp_text, filename="exp_test.pdf")
+    assert rep_exp is not None
+    assert rep_exp.secured_accounts == 1
+    assert len(enqs_exp) == 1
+    assert enqs_exp[0].institution == "Axis Bank"
+
+    # Save both reports + CIBIL enquiry for AXIS BANK 1 day earlier -> MUST dedup to 1 enquiry!
+    conn = sqlite3.connect(str(tmp_path / "bureau.db"))
+    conn.row_factory = sqlite3.Row
+    save_bureau_report(conn, rep_cibil, [BureauEnquiry("CIBIL", recent_d1, "AXIS BANK", "Credit Card")])
+    save_bureau_report(conn, rep_exp, enqs_exp)
+
+    dash = get_credit_score_dashboard(conn)
+    conn.close()
+
+    assert dash["health"]["enquiries_6m"] == 1
+    assert len(dash["enquiries"]) == 1
+    assert "CIBIL" in dash["enquiries"][0]["bureau"] and "Experian" in dash["enquiries"][0]["bureau"]
+
+    by_name = {p["name"]: p for p in dash["pillars"]}
+    mix_p = by_name["Credit Mix (Secured / Unsecured)"]
+    assert mix_p["value"] == "1 Secured · 2 Unsecured"
+    assert mix_p["status"] == "Balanced"
+    assert by_name["Credit Utilization"]["value"] == "5.0%"
+    assert "2024-05-10" in by_name["Credit Age"]["tip"]
+
+
+def test_recommendations_locked_to_12m_window():
+    # Passing months=6 vs months=24 must produce identical annualized ROI
+    r6 = client.post(
+        "/api/recommendations",
+        json={"monthly_salary": 180000, "itr_lakhs": 35, "preference": "hybrid", "months": 6, "mode": "baseline"},
+    )
+    r24 = client.post(
+        "/api/recommendations",
+        json={"monthly_salary": 180000, "itr_lakhs": 35, "preference": "hybrid", "months": 24, "mode": "baseline"},
+    )
+    assert r6.status_code == 200 and r24.status_code == 200
+    d6, d24 = r6.json(), r24.json()
+    if "recommendations" in d6 and "recommendations" in d24:
+        assert d6["recommendations"] == d24["recommendations"]
+        assert "basis_label" in d6
+
+
+def test_spa_tab_routes_serve_html():
+    for path in (
+        "/",
+        "/dashboard",
+        "/journey",
+        "/insights",
+        "/transactions",
+        "/points",
+        "/reward-audit",
+        "/credit-score",
+        "/best-cards",
+        "/connect",
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 200, f"{path} failed with {resp.status_code}"
+        assert "CardLens" in resp.text
+    assert client.get("/api/does-not-exist").status_code == 404
+
+
+
