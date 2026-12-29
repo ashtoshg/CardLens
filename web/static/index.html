@@ -8,6 +8,15 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("cardlens_theme");
+        var theme = saved || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme);
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="/static/styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -25,39 +34,39 @@
 
       <nav class="nav">
         <button class="nav-item active" data-view="overview">
-          <span class="nav-icon">📊</span>
+          <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></span>
           <span class="nav-text"><strong>Dashboard</strong><small>Spending snapshot</small></span>
         </button>
         <button class="nav-item" data-view="journey">
-          <span class="nav-icon">🧭</span>
+          <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span>
           <span class="nav-text"><strong>Card Journey</strong><small>Timeline &amp; yearly growth</small></span>
         </button>
         <button class="nav-item" data-view="insights">
-          <span class="nav-icon">🔥</span>
+          <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg></span>
           <span class="nav-text"><strong>Spend Insights</strong><small>Leaks, habits &amp; heatmap</small></span>
         </button>
         <button class="nav-item" data-view="transactions">
-          <span class="nav-icon">🧾</span>
+          <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg></span>
           <span class="nav-text"><strong>Transactions</strong><small>Search every swipe</small></span>
         </button>
         <button class="nav-item" data-view="points">
-          <span class="nav-icon">💎</span>
+          <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13-3-6"/><path d="M2 9h20"/></svg></span>
           <span class="nav-text"><strong>Reward Points</strong><small>Unredeemed balance</small></span>
         </button>
         <button class="nav-item" data-view="audit">
-          <span class="nav-icon">🛡️</span>
+          <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
           <span class="nav-text"><strong>Reward Audit</strong><small>Check shortfalls &amp; disputes</small></span>
         </button>
         <button class="nav-item" data-view="credit">
-          <span class="nav-icon">📈</span>
+          <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg></span>
           <span class="nav-text"><strong>Credit Score</strong><small>CIBIL, Experian, CRIF &amp; Equifax</small></span>
         </button>
         <button class="nav-item" data-view="recommender">
-          <span class="nav-icon">🎯</span>
+          <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></span>
           <span class="nav-text"><strong>Best Cards For You</strong><small>Dynamic AI stack &amp; ROI</small></span>
         </button>
         <button class="nav-item" data-view="connect">
-          <span class="nav-icon">📧</span>
+          <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></span>
           <span class="nav-text"><strong>Connect &amp; Import</strong><small>Gmail sync &amp; PDFs</small></span>
         </button>
       </nav>
@@ -86,9 +95,10 @@
             <button class="pill" data-months="24">24M</button>
             <button class="pill" data-months="60">All</button>
           </div>
+          <button type="button" class="btn btn-outline btn-icon-only" id="btn-theme-toggle" title="Toggle Dark / Light Mode" aria-label="Toggle Dark / Light Mode">🌙</button>
           <a href="/api/export.csv" class="btn btn-outline" download>⬇ Export CSV</a>
-          <button type="button" class="btn btn-ai" id="btn-open-ai-drawer" title="Open AI Credit Card Advisor from any view">
-            <span class="ai-dot" id="topbar-ai-dot"></span> ✨ Ask AI
+          <button type="button" class="btn btn-ai" id="btn-open-ai-drawer" title="Open AI Credit Card Advisor (⌘K / Ctrl+K)">
+            <span class="ai-dot" id="topbar-ai-dot"></span> ✨ Ask AI <kbd class="kbd-hint">⌘K</kbd>
           </button>
           <button class="btn btn-primary" id="btn-quick-import">+ Add Statements</button>
         </div>
@@ -691,7 +701,7 @@
 
         <!-- 6. Collapsible Import / Upload / Manual Entry Drawer at Bottom -->
         <details class="card" id="bureau-import-drawer" style="cursor:pointer;">
-          <summary style="font-size:15px;font-weight:700;color:#0f172a;display:flex;align-items:center;justify-content:space-between;">
+          <summary style="font-size:15px;font-weight:700;color:var(--text);display:flex;align-items:center;justify-content:space-between;">
             <span>➕ Import or Update Credit Reports (Upload Bureau PDFs · Fetch from Gmail · Quick Log)</span>
             <span class="badge badge-blue">Click to expand</span>
           </summary>
@@ -822,7 +832,7 @@
         <!-- Executive Strategy Summary -->
         <div id="rec-summary-card" class="insight-summary-card hidden">
           <div class="insight-summary-title" id="rec-summary-title">✨ Strategy Summary</div>
-          <p id="rec-summary-text" style="font-size:13.5px;color:#334155;line-height:1.55;margin:0;"></p>
+          <p id="rec-summary-text" style="font-size:13.5px;color:var(--text-secondary);line-height:1.55;margin:0;"></p>
         </div>
 
         <div class="card">
@@ -906,7 +916,7 @@
               <a href="/api/gmail/connect" id="btn-gmail-connect" class="btn btn-outline">Connect Another Gmail (OAuth)</a>
             </div>
             <details class="help-box" id="oauth-setup-details" style="cursor:pointer;">
-              <summary style="font-weight:600;color:#0f172a;">⚙️ Configure 1-Click Google OAuth Sign-In (Optional — for hosting/sharing)</summary>
+              <summary style="font-weight:600;color:var(--text);">⚙️ Configure 1-Click Google OAuth Sign-In (Optional — for hosting/sharing)</summary>
               <div style="margin-top:10px;cursor:default;">
                 <p style="margin-bottom:8px;">
                   Google requires a registered OAuth Client ID to read Gmail. Once you host CardLens with your Client ID, external users get a true <strong>1-click Sign in with Google</strong> button with zero setup.
@@ -928,7 +938,7 @@
                     <input type="file" id="oauth-json-file" accept=".json" hidden />
                   </label>
                 </div>
-                <p style="margin-top:8px;font-size:11.5px;color:#64748b;">
+                <p style="margin-top:8px;font-size:11.5px;color:var(--muted);">
                   Authorized redirect URI in Google Cloud Console: <code>http://127.0.0.1:8000/api/gmail/callback</code> (or your hosted domain).
                 </p>
               </div>

@@ -11,7 +11,57 @@ const state = {
   aiStatus: null,
   aiMessages: [],
   aiBusy: false,
+  theme: document.documentElement.getAttribute("data-theme") || "light",
 };
+
+function isDarkTheme() {
+  return document.documentElement.getAttribute("data-theme") === "dark";
+}
+
+function chartTheme() {
+  const dark = isDarkTheme();
+  return {
+    grid: dark ? "rgba(148, 163, 184, 0.14)" : "#f1f5f9",
+    tick: dark ? "#94a3b8" : "#64748b",
+    legend: dark ? "#cbd5e1" : "#334155",
+    cardBar: dark ? "#6366f1" : "#0f172a",
+    donutBorder: dark ? "#111827" : "#ffffff",
+  };
+}
+
+function applyChartDefaults() {
+  if (typeof Chart === "undefined") return;
+  const ct = chartTheme();
+  Chart.defaults.color = ct.tick;
+  Chart.defaults.borderColor = ct.grid;
+  Chart.defaults.font.family = "'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
+}
+
+function applyTheme(theme, rerender = true) {
+  const t = theme === "dark" ? "dark" : "light";
+  state.theme = t;
+  document.documentElement.setAttribute("data-theme", t);
+  try { localStorage.setItem("cardlens_theme", t); } catch (_) {}
+  const btn = document.getElementById("btn-theme-toggle");
+  if (btn) {
+    btn.textContent = t === "dark" ? "☀️" : "🌙";
+    btn.title = t === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
+  }
+  applyChartDefaults();
+  if (rerender && state.overview && !state.overview.empty) {
+    renderMonthlyChart(state.overview.monthly_trend);
+    renderUpiSplitChart(state.overview.kpis);
+    renderCategoryChart(state.overview.categories);
+    renderCardChart(state.overview.cards);
+    renderCategoryStackChart(state.overview.monthly_category_stack);
+    renderYearlyChart(state.overview.yearly_evolution);
+    renderHeatmap(state.overview.heatmap);
+    renderBarbellChart(state.overview.barbell);
+    renderDowChart(state.overview.day_of_week);
+    if (state.currentView === "credit") loadCreditScore();
+    if (state.currentView === "recommender") loadRecommendations("auto", false);
+  }
+}
 
 const VIEW_META = {
   overview: ["Dashboard", "Your complete credit card spending snapshot in plain English"],
@@ -156,7 +206,7 @@ function renderCategoryStackChart(stack) {
       },
       scales: {
         x: { stacked: true, grid: { display: false } },
-        y: { stacked: true, ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        y: { stacked: true, ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: chartTheme().grid } },
       },
     },
   });
@@ -207,7 +257,7 @@ function renderYearlyChart(years) {
         },
       },
       scales: {
-        y: { position: "left", ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        y: { position: "left", ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: chartTheme().grid } },
         y1: { position: "right", beginAtZero: true, grid: { drawOnChartArea: false }, ticks: { stepSize: 2 } },
         x: { grid: { display: false } },
       },
@@ -356,7 +406,7 @@ function renderMonthlyChart(trend) {
         },
       },
       scales: {
-        y: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        y: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: chartTheme().grid } },
         x: { grid: { display: false } },
       },
     },
@@ -376,7 +426,7 @@ function renderUpiSplitChart(k) {
           data: [k.standard_card_spend || 0, k.local_upi_qr_spend || 0, onlineUpi],
           backgroundColor: ["#2563eb", "#f59e0b", "#8b5cf6"],
           borderWidth: 2,
-          borderColor: "#fff",
+          borderColor: chartTheme().donutBorder,
         },
       ],
     },
@@ -418,7 +468,7 @@ function renderCategoryChart(categories) {
         tooltip: { callbacks: { label: (c) => `${fmtINR(c.raw)} (${top[c.dataIndex].count} txns)` } },
       },
       scales: {
-        x: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        x: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: chartTheme().grid } },
         y: { grid: { display: false } },
       },
     },
@@ -437,7 +487,7 @@ function renderCardChart(cards) {
         {
           label: "Net Spend",
           data: top.map((c) => c.net),
-          backgroundColor: "#0f172a",
+          backgroundColor: chartTheme().cardBar,
           borderRadius: 5,
         },
       ],
@@ -451,7 +501,7 @@ function renderCardChart(cards) {
         tooltip: { callbacks: { label: (c) => `${fmtINR(c.raw)} (${top[c.dataIndex].count} txns)` } },
       },
       scales: {
-        x: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        x: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: chartTheme().grid } },
         y: { grid: { display: false } },
       },
     },
@@ -491,8 +541,9 @@ function renderHeatmap(hm) {
     hm.values[rIdx].forEach((val) => {
       const ratio = val / maxVal;
       const alpha = val > 0 ? 0.1 + ratio * 0.78 : 0;
-      const bg = val > 0 ? `rgba(37, 99, 235, ${alpha.toFixed(2)})` : "#f8fafc";
-      const color = ratio > 0.45 ? "#fff" : "#0f172a";
+      const dark = isDarkTheme();
+      const bg = val > 0 ? `rgba(${dark ? "59, 130, 246" : "37, 99, 235"}, ${alpha.toFixed(2)})` : (dark ? "#182234" : "#f8fafc");
+      const color = ratio > 0.45 ? "#ffffff" : (dark ? "#e2e8f0" : "#0f172a");
       html += `<td><div class="hm-cell" style="background:${bg};color:${color};padding:6px 4px;">${val > 0 ? fmtCompactINR(val) : "—"}</div></td>`;
     });
     html += `</tr>`;
@@ -528,7 +579,7 @@ function renderBarbellChart(barbell) {
       maintainAspectRatio: false,
       plugins: { legend: { position: "top" } },
       scales: {
-        y: { ticks: { callback: (v) => v + "%" }, grid: { color: "#f1f5f9" } },
+        y: { ticks: { callback: (v) => v + "%" }, grid: { color: chartTheme().grid } },
         x: { grid: { display: false } },
       },
     },
@@ -559,7 +610,7 @@ function renderDowChart(dow) {
         tooltip: { callbacks: { label: (c) => `${fmtINR(c.raw)} (${dow[c.dataIndex].count} txns)` } },
       },
       scales: {
-        y: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        y: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: chartTheme().grid } },
         x: { grid: { display: false } },
       },
     },
@@ -729,7 +780,7 @@ async function loadAudit(forceRefresh = false) {
             <strong>${escapeHtml(r.card)}</strong>
             <span class="badge badge-slate" style="margin-left:6px;">${escapeHtml(r.timing_label)}</span>
             <div class="muted" style="font-size:11.5px;margin-top:2px;">${escapeHtml(r.timing_note)}</div>
-            ${r.variance_note ? `<div style="font-size:11.5px;color:#334155;margin-top:3px;">ℹ️ ${escapeHtml(r.variance_note)}</div>` : ""}
+            ${r.variance_note ? `<div style="font-size:11.5px;color:var(--text-secondary);margin-top:3px;">ℹ️ ${escapeHtml(r.variance_note)}</div>` : ""}
           </td>
           <td>${escapeHtml(r.period_label)}<div class="muted" style="font-size:11px;">${r.cycles_audited} cycles</div></td>
           <td class="num">${fmtINR(r.total_spend_inr)}</td>
@@ -776,7 +827,7 @@ function renderAuditTable() {
           <strong>${escapeHtml(r.card)}</strong>
           <div class="muted" style="font-size:11.5px;">${escapeHtml(r.policy_summary)}</div>
           <div class="muted" style="font-size:11px;color:#64748b;">${escapeHtml(r.breakdown)}</div>
-          ${r.variance_note ? `<div style="font-size:11px;color:#475569;margin-top:2px;">ℹ️ ${escapeHtml(r.variance_note)}</div>` : ""}
+          ${r.variance_note ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">ℹ️ ${escapeHtml(r.variance_note)}</div>` : ""}
         </td>
         <td>
           <strong>${escapeHtml(r.spend_month)}</strong> → ${escapeHtml(r.statement_month)}
@@ -1009,7 +1060,7 @@ function renderCreditTrendChart(trend) {
       maintainAspectRatio: false,
       plugins: { legend: { position: "top" } },
       scales: {
-        y: { min: 600, max: 900, grid: { color: "#f1f5f9" } },
+        y: { min: 600, max: 900, grid: { color: chartTheme().grid } },
         x: { grid: { display: false } },
       },
     },
@@ -1038,7 +1089,7 @@ function renderEnquiriesVelChart(list) {
       maintainAspectRatio: false,
       plugins: { legend: { display: false } },
       scales: {
-        y: { beginAtZero: true, ticks: { stepSize: 1 }, grid: { color: "#f1f5f9" } },
+        y: { beginAtZero: true, ticks: { stepSize: 1 }, grid: { color: chartTheme().grid } },
         x: { grid: { display: false } },
       },
     },
@@ -1373,7 +1424,7 @@ function renderRecRoiChart(recs) {
         },
       },
       scales: {
-        x: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        x: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: chartTheme().grid } },
         y: { grid: { display: false } },
       },
     },
@@ -1742,6 +1793,20 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     showToast("Uploaded credentials.json! 1-click Gmail OAuth is now ready.", "success");
     await loadGmailStatus();
+  });
+
+  applyTheme(state.theme, false);
+  document.getElementById("btn-theme-toggle")?.addEventListener("click", () => {
+    applyTheme(isDarkTheme() ? "light" : "dark", true);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      const drawer = document.getElementById("ai-drawer");
+      if (drawer?.classList.contains("open")) closeAiDrawer();
+      else openAiDrawer();
+    }
   });
 
   initAiAdvisor();
