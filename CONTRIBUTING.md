@@ -7,7 +7,7 @@ Thank you for helping make **CardLens** a better, privacy-first credit card anal
 ## 1. Local Development Setup
 
 ```bash
-git clone <repo-url> cardlens
+git clone https://github.com/ashtoshg/cardlens.git cardlens
 cd cardlens
 python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1

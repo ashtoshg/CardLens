@@ -54,7 +54,7 @@ CardLens is completely self-contained and runs anywhere with **Python 3.10+** or
 If you use an AI coding assistant with terminal access (**Claude Code**, **Gemini CLI**, **OpenAI Codex**, **Cursor**, **Windsurf**, etc.), just paste this prompt — you don't need to run a single command manually:
 
 ```text
-Clone <your-repo-url> into a local folder named "cardlens", create a Python 3 virtual environment (.venv), install requirements.txt, run pytest to verify the setup, and start the CardLens web dashboard at http://127.0.0.1:8000. Never commit any PDFs, databases, or secrets. Once running, give me the local URL and guide me to try Demo Mode, upload my first statement PDF, or configure my AI Advisor API key.
+Clone https://github.com/ashtoshg/cardlens.git into a local folder named "cardlens", create a Python 3 virtual environment (.venv), install requirements.txt, run pytest to verify the setup, and start the CardLens web dashboard at http://127.0.0.1:8000. Never commit any PDFs, databases, or secrets. Once running, give me the local URL and guide me to try Demo Mode, upload my first statement PDF, or configure my AI Advisor API key.
 ```
 
 > **Note:** Regular browser-only chats (**ChatGPT web, Claude.ai web, Gemini web**) don't have access to your computer's terminal to run local commands — if you only use browser chat, follow **Option 2** or **Option 3** below (it takes ~60 seconds), and you can still use **📋 Copy Prompt (No Key)** inside CardLens to analyze your anonymized spend in any browser chat!
@@ -63,7 +63,7 @@ Clone <your-repo-url> into a local folder named "cardlens", create a Python 3 vi
 
 **macOS / Linux (1-command launcher):**
 ```bash
-git clone <your-repo-url> cardlens
+git clone https://github.com/ashtoshg/cardlens.git cardlens
 cd cardlens
 chmod +x start.sh
 ./start.sh
@@ -71,7 +71,7 @@ chmod +x start.sh
 
 **Or manually (macOS / Linux / Windows):**
 ```bash
-git clone <your-repo-url> cardlens
+git clone https://github.com/ashtoshg/cardlens.git cardlens
 cd cardlens
 
 # Create virtual environment
@@ -93,7 +93,7 @@ Open **[http://127.0.0.1:8000](http://127.0.0.1:8000)** in your browser!
 ### Option 3: Docker (Zero Python Setup)
 
 ```bash
-git clone <your-repo-url> cardlens
+git clone https://github.com/ashtoshg/cardlens.git cardlens
 cd cardlens
 docker compose up --build
 ```
