@@ -243,7 +243,12 @@ body {
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 24px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+
+.topbar-title {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .topbar h1 {
@@ -261,8 +266,9 @@ body {
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .window-picker {
@@ -1732,6 +1738,8 @@ th.num, td.num {
 
 /* Responsive */
 @media (max-width: 1100px) {
+  .topbar { flex-wrap: wrap; }
+  .topbar-actions { flex-wrap: wrap; }
   .kpi-grid, .rec-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-2, .grid-2-1, .rec-grid, .guide-cards, .insight-list { grid-template-columns: 1fr; }
   .tl-row { grid-template-columns: 140px 1fr 100px; }

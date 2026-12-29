@@ -22,7 +22,7 @@ It decrypts password-protected monthly statement PDFs locally in memory, maps ev
 <p align="center">
   <img src="docs/demo.gif" alt="CardLens Demo — Dashboard, Card Journey, Spend Insights, Best Cards Optimizer, AI Advisor, and PDF/Gmail Import" width="100%" />
 </p>
-<p align="center"><em>Recorded using built-in synthetic Demo Mode data — Dashboard → Card Journey → Spend Insights Heatmap → Best Cards Optimizer → Privacy-First AI Advisor → PDF &amp; Gmail Import.</em></p>
+<p align="center"><em>Recorded using built-in synthetic Demo Mode data — Dark &amp; Light Mode · Dashboard → Spend Insights Heatmap → Dynamic AI Best Cards → Global Ask AI (⌘K) Drawer → Card Journey → PDF &amp; Gmail Import.</em></p>
 
 ---
 

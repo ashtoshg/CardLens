@@ -115,6 +115,13 @@ function switchView(viewName) {
   document.getElementById("page-title").textContent = title;
   document.getElementById("page-subtitle").textContent = sub;
 
+  // Show the 6M/12M/24M/All window picker ONLY on views that actually filter by it
+  const wp = document.getElementById("window-picker");
+  if (wp) {
+    const usesWindow = viewName === "overview" || viewName === "insights" || viewName === "recommender";
+    wp.classList.toggle("hidden", !usesWindow);
+  }
+
   // Only show the "Statements loaded" coverage banner on Dashboard & Connect tabs
   if (state.overview && state.overview.data_coverage) {
     renderCoverageBanner(state.overview.data_coverage);
@@ -1811,6 +1818,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   initAiAdvisor();
   initDemoMode();
+  switchView("overview");
   loadOverview();
   pollSyncStatusOnce();
 });
