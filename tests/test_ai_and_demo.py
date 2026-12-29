@@ -188,7 +188,8 @@ def test_web_ai_and_demo_endpoints_smoke():
     st = r_status.json()
     assert st["provider"] in ("gemini", "ollama", "openai")
     assert "api_key" not in st  # API key must NEVER be returned by status endpoint!
-    assert "model_options" in st
+    gemini_ids = {m["id"] for m in st["model_options"]["gemini"]}
+    assert {"gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite"}.issubset(gemini_ids)
 
     r_prompt = client.get("/api/ai/context-prompt?months=12")
     assert r_prompt.status_code == 200
@@ -281,5 +282,59 @@ def test_compute_llm_recommendations_gemini_structured_json():
     assert call_kwargs["store"] is False
     assert call_kwargs["response_format"]["mime_type"] == "application/json"
     assert call_kwargs["tools"] == [{"type": "google_search"}]
+
+
+def test_list_available_models_dynamic_gemini_and_ollama():
+    from web.ai_chat import list_available_models
+
+    # 1. Gemini live models.list() filters out embeddings/tts/legacy models and keeps chat models
+    m1 = MagicMock(name="m1")
+    m1.name = "models/gemini-4-hydrogen"
+    m1.display_name = "Gemini 4 Hydrogen"
+    m1.supported_actions = ["generateContent"]
+
+    m2 = MagicMock(name="m2")
+    m2.name = "models/gemini-4-carbon"
+    m2.display_name = "Gemini 4 Carbon"
+    m2.supported_actions = ["generateContent"]
+
+    m_embed = MagicMock(name="m_embed")
+    m_embed.name = "models/gemini-embedding-2"
+    m_embed.display_name = "Gemini Embedding 2"
+    m_embed.supported_actions = ["embedContent"]
+
+    m_legacy = MagicMock(name="m_legacy")
+    m_legacy.name = "models/gemini-2.0-flash"
+    m_legacy.display_name = "Gemini 2.0 Flash"
+    m_legacy.supported_actions = ["generateContent"]
+
+    fake_client = MagicMock()
+    fake_client.models.list.return_value = [m2, m_embed, m_legacy, m1]
+
+    with patch("google.genai.Client", return_value=fake_client):
+        res = list_available_models(provider="gemini", api_key="live-key-abc", force_refresh=True)
+
+    assert res["source"] == "live"
+    ids = [m["id"] for m in res["models"]]
+    assert ids == ["gemini-4-hydrogen", "gemini-4-carbon"]
+    assert "gemini-embedding-2" not in ids
+    assert "gemini-2.0-flash" not in ids
+
+    # 2. Ollama live /api/tags returns installed local models
+    fake_ollama_resp = MagicMock()
+    fake_ollama_resp.status_code = 200
+    fake_ollama_resp.json.return_value = {
+        "models": [
+            {"name": "qwen2.5:7b", "size": 4_700_000_000},
+            {"name": "llama3.2:latest", "size": 2_000_000_000},
+        ]
+    }
+    with patch("web.ai_chat.requests.get", return_value=fake_ollama_resp) as mock_get:
+        ores = list_available_models(provider="ollama", base_url="http://localhost:11434/v1", force_refresh=True)
+
+    assert ores["source"] == "live"
+    assert [m["id"] for m in ores["models"]] == ["qwen2.5:7b", "llama3.2:latest"]
+    assert mock_get.call_args.args[0] == "http://localhost:11434/api/tags"
+
 
 

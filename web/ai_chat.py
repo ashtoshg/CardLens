@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -31,18 +32,22 @@ DEFAULT_MODELS: dict[str, str] = {
 }
 PROVIDER_MODEL_OPTIONS: dict[str, list[dict[str, str]]] = {
     "gemini": [
-        {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen (Recommended — balanced & fast)"},
+        {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen (Recommended — fast & balanced)"},
+        {"id": "gemini-4-neon", "label": "Gemini 4 Neon (Frontier intelligence & fast reasoning)"},
+        {"id": "gemini-4-carbon", "label": "Gemini 4 Carbon (Strongest deep reasoning & auditing)"},
         {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite (Fastest & lowest cost)"},
-        {"id": "gemini-4-neon", "label": "Gemini 4 Neon (Deepest multi-step reasoning)"},
+        {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash-Lite (Ultra-lightweight)"},
     ],
     "ollama": [
         {"id": "llama3.2", "label": "Llama 3.2 (Local / Offline)"},
         {"id": "qwen2.5:7b", "label": "Qwen 2.5 7B (Local / Offline)"},
         {"id": "gemma3", "label": "Gemma 3 (Local / Offline)"},
+        {"id": "deepseek-r1:8b", "label": "DeepSeek R1 8B (Local / Offline)"},
     ],
     "openai": [
         {"id": "gpt-4o-mini", "label": "GPT-4o Mini"},
         {"id": "gpt-4o", "label": "GPT-4o"},
+        {"id": "claude-sonnet-4", "label": "Claude Sonnet 4 (via OpenRouter)"},
     ],
 }
 
@@ -182,6 +187,203 @@ def save_ai_settings(
     except OSError:
         pass
     return get_public_ai_status()
+
+
+_MODELS_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+_MODELS_CACHE_TTL = 300.0
+
+_GEMINI_NON_CHAT_RE = re.compile(
+    r"embed|imagen|-image|nano-banana|-tts|lyria|veo|omni|genie|transcribe|decision|"
+    r"aqa|robotics|computer-use|-live|native-audio|deep-research|antigravity|"
+    r"gemini-1\.|gemini-2\.0|gemini-2\.5|text-bison|chat-bison|learnlm",
+    re.I,
+)
+_OPENAI_NON_CHAT_RE = re.compile(
+    r"embed|whisper|tts|dall-e|moderation|davinci|babbage|realtime|audio|transcribe|search-preview|sora|image",
+    re.I,
+)
+
+
+def _gemini_model_sort_key(model_id: str) -> tuple[int, str]:
+    low = model_id.lower()
+    if low == "gemini-4-hydrogen":
+        return (0, low)
+    if low == "gemini-4-neon":
+        return (1, low)
+    if low == "gemini-4-carbon":
+        return (2, low)
+    if low.startswith("gemini-4"):
+        return (3, low)
+    if low.startswith("gemini-3.5"):
+        return (4, low)
+    if low.startswith("gemini-3"):
+        return (5, low)
+    if low.startswith("gemini-"):
+        return (6, low)
+    return (7, low)
+
+
+def list_available_models(
+    provider: str = "",
+    api_key: str = "",
+    base_url: str = "",
+    force_refresh: bool = False,
+) -> dict[str, Any]:
+    """Dynamically query available chat models from Gemini, Ollama, or OpenAI-compatible APIs.
+
+    Falls back gracefully to curated starter presets if no API key is configured or offline.
+    """
+    cfg = get_ai_settings()
+    prov = (provider or cfg["provider"]).strip().lower()
+    if prov not in ("gemini", "ollama", "openai"):
+        prov = DEFAULT_PROVIDER
+
+    key = (api_key or (cfg["api_key"] if prov == cfg["provider"] else "")).strip()
+    b_url = (base_url or (cfg["base_url"] if prov == cfg["provider"] else "")).strip()
+    if prov == "ollama" and not b_url:
+        b_url = "http://localhost:11434/v1"
+    elif prov == "openai" and not b_url:
+        b_url = "https://api.openai.com/v1"
+
+    cache_key = (prov, b_url, key[:12] if key else "")
+    now = time.time()
+    if not force_refresh and cache_key in _MODELS_CACHE:
+        ts, cached = _MODELS_CACHE[cache_key]
+        if now - ts < _MODELS_CACHE_TTL:
+            return cached
+
+    fallback = list(PROVIDER_MODEL_OPTIONS.get(prov, []))
+
+    # 1. Google Gemini — live client.models.list()
+    if prov == "gemini":
+        if not key:
+            return {
+                "provider": prov,
+                "source": "fallback",
+                "models": fallback,
+                "note": "Starter presets — enter your Gemini API key & click ↻ to fetch live models from Google.",
+            }
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=15000))
+            found: list[dict[str, str]] = []
+            seen: set[str] = set()
+            for m in client.models.list():
+                raw_name = str(getattr(m, "name", "") or "")
+                mid = raw_name.removeprefix("models/").strip()
+                if not mid or mid in seen or _GEMINI_NON_CHAT_RE.search(mid):
+                    continue
+                actions = [str(a).lower() for a in (getattr(m, "supported_actions", None) or [])]
+                if actions and not any(a in actions for a in ("generatecontent", "createinteraction", "interact")):
+                    continue
+                display = str(getattr(m, "display_name", "") or mid).strip()
+                label = f"{display} ({mid})" if display.lower() != mid.lower() else mid
+                found.append({"id": mid, "label": label})
+                seen.add(mid)
+            if found:
+                found.sort(key=lambda x: _gemini_model_sort_key(x["id"]))
+                res = {
+                    "provider": prov,
+                    "source": "live",
+                    "models": found[:40],
+                    "note": f"Live: {len(found[:40])} models fetched from Gemini API.",
+                }
+                _MODELS_CACHE[cache_key] = (now, res)
+                return res
+        except Exception as exc:
+            logger.info("Live Gemini model list unavailable (%s); using presets.", exc)
+            return {
+                "provider": prov,
+                "source": "fallback",
+                "models": fallback,
+                "note": f"Could not fetch live Gemini models ({str(exc)[:80]}); showing presets.",
+            }
+
+    # 2. Ollama — live GET /api/tags
+    if prov == "ollama":
+        host = re.sub(r"/v1/?$", "", b_url.rstrip("/"))
+        tags_url = f"{host}/api/tags"
+        try:
+            resp = requests.get(tags_url, timeout=4)
+            if resp.status_code == 200:
+                items = resp.json().get("models") or []
+                found = []
+                for it in items:
+                    mid = str(it.get("name") or it.get("model") or "").strip()
+                    if not mid:
+                        continue
+                    size_bytes = it.get("size") or 0
+                    size_gb = f" ({size_bytes / (1024**3):.1f} GB)" if size_bytes else ""
+                    found.append({"id": mid, "label": f"{mid}{size_gb} — Local"})
+                if found:
+                    res = {
+                        "provider": prov,
+                        "source": "live",
+                        "models": found,
+                        "note": f"Live: {len(found)} model(s) installed in Ollama ({host}).",
+                    }
+                    _MODELS_CACHE[cache_key] = (now, res)
+                    return res
+                return {
+                    "provider": prov,
+                    "source": "fallback",
+                    "models": fallback,
+                    "note": f"Ollama is running at {host}, but no models pulled yet (run `ollama pull llama3.2`).",
+                }
+        except Exception:
+            return {
+                "provider": prov,
+                "source": "fallback",
+                "models": fallback,
+                "note": f"Ollama not reachable at {host} — showing presets (start with `ollama serve`).",
+            }
+
+    # 3. OpenAI / OpenRouter / Groq — live GET {base_url}/models
+    if prov == "openai":
+        if not key:
+            return {
+                "provider": prov,
+                "source": "fallback",
+                "models": fallback,
+                "note": "Starter presets — enter your API key & click ↻ to fetch live models.",
+            }
+        try:
+            resp = requests.get(
+                f"{b_url.rstrip('/')}/models",
+                headers={"Authorization": f"Bearer {key}"},
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                items = resp.json().get("data") or []
+                found = []
+                seen = set()
+                for it in items:
+                    mid = str(it.get("id") or "").strip()
+                    if not mid or mid in seen or _OPENAI_NON_CHAT_RE.search(mid):
+                        continue
+                    found.append({"id": mid, "label": mid})
+                    seen.add(mid)
+                if found:
+                    found.sort(key=lambda x: x["id"])
+                    res = {
+                        "provider": prov,
+                        "source": "live",
+                        "models": found[:60],
+                        "note": f"Live: {len(found[:60])} models fetched from {b_url}.",
+                    }
+                    _MODELS_CACHE[cache_key] = (now, res)
+                    return res
+        except Exception as exc:
+            return {
+                "provider": prov,
+                "source": "fallback",
+                "models": fallback,
+                "note": f"Could not fetch live models ({str(exc)[:80]}); showing presets.",
+            }
+
+    return {"provider": prov, "source": "fallback", "models": fallback, "note": "Showing starter presets."}
 
 
 def get_public_ai_status() -> dict[str, Any]:

@@ -38,7 +38,7 @@ It decrypts password-protected monthly statement PDFs locally in memory, maps ev
 | **🛡️ Reward Audit** | Verifies bank reward credits against policy rules (`config/card_policies.yaml`), flags shortfalls, and drafts claim emails |
 | **📈 Credit Score** | Parses CIBIL, Experian, CRIF High Mark & Equifax PDF reports locally; tracks hard enquiries & utilization |
 | **🎯 Best Cards For You** | **Dynamic LLM-powered** Indian card recommender (Gemini + live web grounding, Ollama, or OpenAI) with Keep/Upgrade/Close verdicts & instant formula baseline |
-| **✨ AI Advisor (Built-in)** | Multi-turn AI chat grounded in your **anonymized** spend snapshot via **Google Gemini**, **100% offline Ollama**, **OpenAI/OpenRouter**, or **Zero-Key Prompt Export** |
+| **✨ Ask AI Drawer** | Global slide-over AI Advisor accessible on **every tab** with context-aware prompts via **Google Gemini** (`4 Hydrogen / Neon / Carbon / 3.5 Flash-Lite`), **100% offline Ollama**, **OpenAI/OpenRouter**, or **Zero-Key Prompt Copy** |
 | **📧 Connect & Import** | Drag-and-drop encrypted PDF upload (works instantly) + optional 1-click Gmail OAuth 2.0 sync |
 
 **Supported Indian Issuers:** HDFC Bank, ICICI Bank, Axis Bank, SBI Card, HSBC India, IDFC FIRST Bank, IndusInd Bank, PNB, Yes Bank, Kotak, OneCard, Amex India *(plus Gemini fallback extraction for unfamiliar layouts)*.
@@ -120,16 +120,16 @@ Open **[http://127.0.0.1:8000](http://127.0.0.1:8000)**. Your SQLite DB (`data/`
 
 ## Setting Up the Built-In AI Advisor
 
-Open the **✨ AI Advisor** tab in CardLens and pick whichever option fits your privacy & budget preference:
+Click **✨ Ask AI** in the top header bar (or **⚙️ AI Model & Key** inside **Best Cards For You**) and pick whichever option fits your privacy & budget preference:
 
 ### Option A: Google Gemini API (Recommended — Free Tier Available)
 1. Get a free API key from [Google AI Studio](https://aistudio.google.com/apikey).
-2. Either paste it inside CardLens (**✨ AI Advisor → ⚙️ AI Settings → Save AI Config Locally**), **or** set an environment variable before launching:
+2. Either paste it inside CardLens (**✨ Ask AI → ⚙️ Model & Key → Save Locally**), **or** set an environment variable before launching:
    ```bash
    export GEMINI_API_KEY="your-key-here"
    ./start.sh
    ```
-3. CardLens uses the official `google-genai` Interactions API with **`gemini-4-hydrogen`** (or `gemini-3.5-flash-lite` / `gemini-4-neon`) and **`store=False`** so your anonymized financial summary is not retained server-side.
+3. Pick your model from the dropdown (**`gemini-4-hydrogen`**, **`gemini-4-neon`**, **`gemini-4-carbon`**, **`gemini-3.5-flash-lite`**, **`gemini-3.1-flash-lite`**, or any custom model ID). CardLens uses the official `google-genai` Interactions API with **`store=False`** so your anonymized financial summary is not retained server-side.
 
 ### Option B: 100% Offline Local AI via Ollama (Zero Cloud Calls)
 1. Install [Ollama](https://ollama.com/) and pull a local model:

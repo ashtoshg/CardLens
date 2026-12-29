@@ -32,6 +32,7 @@ from src.storage import SpendStorage
 from web.ai_chat import (
     build_anonymized_context,
     get_public_ai_status,
+    list_available_models,
     run_ai_chat,
     save_ai_settings,
 )
@@ -1822,6 +1823,33 @@ def api_ai_config(req: AIConfigRequest) -> dict[str, Any]:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+class AIModelsRequest(BaseModel):
+    provider: str = ""
+    api_key: str = ""
+    base_url: str = ""
+    force_refresh: bool = False
+
+
+@app.get("/api/ai/models")
+def api_ai_models_get(
+    provider: str = Query(default=""),
+    base_url: str = Query(default=""),
+    refresh: bool = Query(default=False),
+) -> dict[str, Any]:
+    return list_available_models(provider=provider, base_url=base_url, force_refresh=refresh)
+
+
+@app.post("/api/ai/models")
+def api_ai_models_post(req: AIModelsRequest) -> dict[str, Any]:
+    """Fetch live models dynamically (supports previewing with an unsaved key/URL before saving)."""
+    return list_available_models(
+        provider=req.provider,
+        api_key=req.api_key,
+        base_url=req.base_url,
+        force_refresh=req.force_refresh,
+    )
 
 
 @app.get("/api/ai/context-prompt")

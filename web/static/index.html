@@ -54,11 +54,7 @@
         </button>
         <button class="nav-item" data-view="recommender">
           <span class="nav-icon">🎯</span>
-          <span class="nav-text"><strong>Best Cards For You</strong><small>Personalized card stack</small></span>
-        </button>
-        <button class="nav-item" data-view="advisor">
-          <span class="nav-icon">✨</span>
-          <span class="nav-text"><strong>AI Advisor</strong><small>Chat with your spend</small></span>
+          <span class="nav-text"><strong>Best Cards For You</strong><small>Dynamic AI stack &amp; ROI</small></span>
         </button>
         <button class="nav-item" data-view="connect">
           <span class="nav-icon">📧</span>
@@ -91,6 +87,9 @@
             <button class="pill" data-months="60">All</button>
           </div>
           <a href="/api/export.csv" class="btn btn-outline" download>⬇ Export CSV</a>
+          <button type="button" class="btn btn-ai" id="btn-open-ai-drawer" title="Open AI Credit Card Advisor from any view">
+            <span class="ai-dot" id="topbar-ai-dot"></span> ✨ Ask AI
+          </button>
           <button class="btn btn-primary" id="btn-quick-import">+ Add Statements</button>
         </div>
       </header>
@@ -814,7 +813,8 @@
                 <input type="checkbox" id="rec-web-search" checked />
                 <span>🌐 Ground with live web search (Gemini)</span>
               </label>
-              <button type="button" class="btn btn-outline btn-sm hidden" id="btn-rec-config-ai" onclick="switchView('advisor')">⚙️ Configure AI Key</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-rec-discuss-ai">💬 Discuss Stack in AI</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-rec-config-ai">⚙️ AI Model &amp; Key</button>
             </div>
           </form>
         </div>
@@ -881,85 +881,6 @@
               <tbody id="routing-body"></tbody>
             </table>
           </div>
-        </div>
-      </section>
-
-      <!-- VIEW: AI ADVISOR CHAT -->
-      <section id="view-advisor" class="view">
-        <div class="card ai-toolbar-card">
-          <div class="ai-toolbar">
-            <div class="ai-status-left">
-              <span class="badge badge-blue" id="ai-provider-badge">Checking AI setup...</span>
-              <span class="muted" id="ai-context-badge">Loading anonymized spend context...</span>
-            </div>
-            <div class="ai-toolbar-actions">
-              <button type="button" class="btn btn-outline btn-sm" id="btn-ai-toggle-settings">⚙️ AI Settings</button>
-              <button type="button" class="btn btn-outline btn-sm" id="btn-ai-copy-prompt" title="Copy PII-free spend summary to paste in Gemini/ChatGPT/Claude without any API key">📋 Copy Prompt (No Key)</button>
-              <button type="button" class="btn btn-outline btn-sm" id="btn-ai-clear">🗑️ Clear Chat</button>
-            </div>
-          </div>
-
-          <div class="ai-privacy-note">
-            🔒 <strong>Privacy-First AI:</strong> Only anonymized spend totals, category shares, card names, and audit counts are shared (zero card numbers, PAN, emails, phone numbers, or raw PDFs). Gemini runs with <code>store=False</code>, or switch to <strong>Ollama</strong> for 100% offline local AI.
-          </div>
-
-          <!-- Collapsible Provider Configuration -->
-          <div id="ai-settings-panel" class="ai-settings-panel hidden">
-            <form id="ai-config-form">
-              <div class="form-grid-2">
-                <div class="field">
-                  <label for="ai-provider">AI Provider</label>
-                  <select id="ai-provider">
-                    <option value="gemini">Google Gemini API (Recommended — free key via AI Studio)</option>
-                    <option value="ollama">Ollama (100% Offline Local — no API key needed)</option>
-                    <option value="openai">OpenAI / OpenRouter / Groq (OpenAI-Compatible)</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label for="ai-model">Model</label>
-                  <input type="text" id="ai-model" list="ai-model-datalist" placeholder="e.g. gemini-4-hydrogen" />
-                  <datalist id="ai-model-datalist"></datalist>
-                </div>
-                <div class="field" id="ai-key-field">
-                  <label for="ai-api-key">API Key <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" id="ai-key-help-link" style="font-weight:500;">(Get free Gemini key ↗)</a></label>
-                  <input type="password" id="ai-api-key" placeholder="Leave blank to keep existing saved key" />
-                </div>
-                <div class="field" id="ai-baseurl-field">
-                  <label for="ai-base-url">Base URL (Ollama / OpenRouter / Custom)</label>
-                  <input type="text" id="ai-base-url" placeholder="http://localhost:11434/v1" />
-                </div>
-              </div>
-              <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;">
-                <button type="submit" class="btn btn-primary btn-sm" id="btn-ai-save-cfg">Save AI Config Locally</button>
-                <span class="muted" style="font-size:12px;">Saved only to gitignored <code>secrets/config.yaml</code> (chmod 600). Or use <code>GEMINI_API_KEY</code> env var.</span>
-              </div>
-            </form>
-          </div>
-        </div>
-
-        <!-- Chat Card -->
-        <div class="card ai-chat-card">
-          <div class="ai-prompts-row" id="ai-starter-chips">
-            <button type="button" class="ai-chip" data-prompt="Where am I leaking the most credit card rewards based on my spending, and how much extra can I save per year?">💸 Where am I leaking rewards?</button>
-            <button type="button" class="ai-chip" data-prompt="Give me a concise daily swipe cheat sheet: which card from my stack should I use for dining, groceries, online shopping, utilities, travel, and UPI?">💳 Best card per category</button>
-            <button type="button" class="ai-chip" data-prompt="Based on my actual spend and fee waiver math, which cards should I keep, close, or upgrade next?">🎯 Keep, close, or upgrade?</button>
-            <button type="button" class="ai-chip" data-prompt="Summarize my unredeemed reward points, reward audit status, and any upcoming annual fee risks.">💎 Audit points &amp; fee waivers</button>
-          </div>
-
-          <div class="ai-chat-log" id="ai-chat-log">
-            <div class="ai-msg ai-msg-assistant">
-              <div class="ai-msg-avatar">✨</div>
-              <div class="ai-msg-bubble">
-                <p><strong>Hi! I'm your CardLens AI Advisor.</strong></p>
-                <p>Ask me anything about your spending patterns, reward leaks, fee waivers, or which Indian credit cards fit your actual MCC spend. Click any quick question above or type your own below.</p>
-              </div>
-            </div>
-          </div>
-
-          <form id="ai-chat-form" class="ai-chat-input-row">
-            <textarea id="ai-chat-input" rows="2" placeholder="Ask about your spending, best card for an upcoming purchase, reward leaks, or upgrade math... (Enter to send, Shift+Enter for new line)"></textarea>
-            <button type="submit" class="btn btn-primary" id="btn-ai-send">Send →</button>
-          </form>
         </div>
       </section>
 
@@ -1097,6 +1018,86 @@
       </section>
     </main>
   </div>
+
+  <!-- Global Slide-Over AI Advisor Drawer (accessible from every tab) -->
+  <div id="ai-drawer-backdrop" class="ai-drawer-backdrop hidden"></div>
+  <aside id="ai-drawer" class="ai-drawer" aria-hidden="true">
+    <div class="ai-drawer-header">
+      <div>
+        <div class="ai-drawer-title">✨ CardLens AI Advisor</div>
+        <div class="ai-drawer-sub" id="ai-context-badge">Loading anonymized spend context...</div>
+      </div>
+      <button type="button" class="btn-icon-close" id="btn-close-ai-drawer" title="Close (Esc)">✕</button>
+    </div>
+
+    <div class="ai-drawer-controls">
+      <span class="badge badge-blue" id="ai-provider-badge">Checking AI setup...</span>
+      <div class="ai-drawer-btns">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-ai-toggle-settings">⚙️ Model &amp; Key</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-ai-copy-prompt" title="Copy PII-free spend summary to paste into Gemini/ChatGPT/Claude with zero API key">📋 Copy Prompt</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-ai-clear" title="Clear chat history">🗑️</button>
+      </div>
+    </div>
+
+    <div class="ai-privacy-note ai-drawer-privacy">
+      🔒 <strong>Privacy-First:</strong> Anonymized totals &amp; card names only (zero card digits, PAN, emails, or PDFs). Gemini uses <code>store=False</code>; switch to <strong>Ollama</strong> for 100% offline AI.
+    </div>
+
+    <!-- Collapsible Provider & Model Selector -->
+    <div id="ai-settings-panel" class="ai-settings-panel ai-drawer-settings hidden">
+      <form id="ai-config-form">
+        <div class="field" style="margin-bottom:10px;">
+          <label for="ai-provider">AI Provider</label>
+          <select id="ai-provider">
+            <option value="gemini">Google Gemini API (Recommended — free key via AI Studio)</option>
+            <option value="ollama">Ollama (100% Offline Local — no API key needed)</option>
+            <option value="openai">OpenAI / OpenRouter / Groq (OpenAI-Compatible)</option>
+          </select>
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <label for="ai-model-select" style="margin-bottom:0;">Model</label>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-ai-refresh-models" style="padding:2px 8px;font-size:11px;" title="Fetch live available models from the selected provider">↻ Fetch Live Models</button>
+          </div>
+          <select id="ai-model-select"></select>
+          <span class="muted" id="ai-models-source" style="font-size:11px;margin-top:3px;"></span>
+          <input type="text" id="ai-model-custom" class="hidden" style="margin-top:6px;" placeholder="Enter custom model ID (e.g. llama3.2, mistral, openrouter/...)" />
+        </div>
+        <div class="field" id="ai-key-field" style="margin-bottom:10px;">
+          <label for="ai-api-key">API Key <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" id="ai-key-help-link" style="font-weight:500;">(Get free Gemini key ↗)</a></label>
+          <input type="password" id="ai-api-key" placeholder="Leave blank to keep existing saved key" />
+        </div>
+        <div class="field" id="ai-baseurl-field" style="margin-bottom:10px;">
+          <label for="ai-base-url">Base URL (Ollama / OpenRouter / Custom)</label>
+          <input type="text" id="ai-base-url" placeholder="http://localhost:11434/v1" />
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button type="submit" class="btn btn-primary btn-sm" id="btn-ai-save-cfg">Save Locally</button>
+          <span class="muted" style="font-size:11.5px;">Stored only in gitignored <code>secrets/config.yaml</code> (chmod 600).</span>
+        </div>
+      </form>
+    </div>
+
+    <!-- Context-aware starter chips (updated per active tab!) -->
+    <div class="ai-prompts-row ai-drawer-chips" id="ai-starter-chips"></div>
+
+    <!-- Chat Messages -->
+    <div class="ai-chat-log ai-drawer-log" id="ai-chat-log">
+      <div class="ai-msg ai-msg-assistant">
+        <div class="ai-msg-avatar">✨</div>
+        <div class="ai-msg-bubble">
+          <p><strong>Hi! I'm your CardLens AI Advisor.</strong></p>
+          <p>Ask me anything about the charts you're viewing, reward leaks, fee waivers, or which card to swipe next.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sticky Composer -->
+    <form id="ai-chat-form" class="ai-chat-input-row ai-drawer-composer">
+      <textarea id="ai-chat-input" rows="2" placeholder="Ask about your spend, reward leaks, or card strategy... (Enter to send)"></textarea>
+      <button type="submit" class="btn btn-primary" id="btn-ai-send">Send →</button>
+    </form>
+  </aside>
 
   <script src="/static/app.js"></script>
 </body>

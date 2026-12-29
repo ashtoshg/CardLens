@@ -21,8 +21,7 @@ const VIEW_META = {
   points: ["Reward Points Tracker", "Unredeemed points parsed directly from your latest PDF statements"],
   audit: ["Reward Audit & Dispute Checker", "Verify whether banks credited your full points/cashback and draft claim emails"],
   credit: ["Credit Score & Bureau Reports", "Track CIBIL, Experian, CRIF High Mark & Equifax scores, hard enquiries, and utilization"],
-  recommender: ["Best Cards For You", "Personalized Indian credit card stack based on your actual MCC spend"],
-  advisor: ["AI Credit Card Advisor", "Ask questions about your anonymized spend, reward leaks & card strategy (Gemini, Ollama, or OpenAI)"],
+  recommender: ["Best Cards For You", "Dynamic AI card stack & ROI optimizer grounded in your actual spend"],
   connect: ["Connect & Import", "Connect Gmail via OAuth 2.0 or drag-and-drop password-protected statement PDFs"],
 };
 
@@ -76,7 +75,7 @@ function switchView(viewName) {
   if (viewName === "audit") loadAudit();
   if (viewName === "credit") loadCreditScore();
   if (viewName === "recommender") loadRecommendations();
-  if (viewName === "advisor") loadAiStatus();
+  renderContextStarterChips(viewName);
   if (viewName === "connect") {
     loadGmailStatus();
     loadStatementCoverage();
@@ -1648,6 +1647,16 @@ document.addEventListener("DOMContentLoaded", () => {
     loadRecommendations("llm", true);
   });
 
+  document.getElementById("btn-rec-config-ai")?.addEventListener("click", () => {
+    openAiDrawer({ openSettings: true });
+  });
+
+  document.getElementById("btn-rec-discuss-ai")?.addEventListener("click", () => {
+    openAiDrawer({
+      prefill: "Based on my current Best Cards recommendations and actual spend, which single change gives me the biggest net savings this year?",
+    });
+  });
+
   initUploadForm();
   initBureauForms();
 
@@ -1880,23 +1889,109 @@ function renderSafeMarkdown(md) {
   return out.join("");
 }
 
-function populateAiModelOptions(provider, currentModel) {
-  const dl = document.getElementById("ai-model-datalist");
-  const modelInput = document.getElementById("ai-model");
+const TAB_STARTER_PROMPTS = {
+  overview: [
+    ["💸 Where am I leaking rewards?", "Where am I leaking the most credit card rewards based on my spending, and how much extra can I save per year?"],
+    ["📈 Why did spend spike?", "Analyze my monthly spend trend — which months spiked, why, and what is my true steady-state monthly baseline?"],
+    ["💳 Best card per category", "Give me a concise daily swipe cheat sheet: which card from my stack should I use for dining, groceries, online shopping, utilities, travel, and UPI?"],
+    ["🎯 Keep, close, or upgrade?", "Based on my actual spend and fee waiver math, which cards should I keep, close, or upgrade next?"],
+  ],
+  insights: [
+    ["🔥 Audit heatmap leaks", "Audit my Card × Category heatmap and tell me where I swiped the wrong card and how much reward I left on the table."],
+    ["📱 Optimize UPI QR", "Analyze my offline UPI QR spend — which RuPay credit card combo maximizes cashback with zero annual fee drag?"],
+    ["💳 Best card per category", "Give me a concise daily swipe cheat sheet across dining, groceries, online shopping, utilities, travel, and UPI."],
+  ],
+  points: [
+    ["💎 Best point redemptions", "How should I redeem my unredeemed reward points for maximum INR value (Accor/airlines vs statement credit)?"],
+    ["🛡️ Audit points & waivers", "Summarize my unredeemed reward points, reward audit status, and any upcoming annual fee risks."],
+    ["🎯 Keep, close, or upgrade?", "Which cards should I redeem points from and close before their next renewal fee?"],
+  ],
+  audit: [
+    ["🛡️ Summarize audit status", "Summarize my reward audit results, any shortfalls, and how to prevent missed rewards going forward."],
+    ["💸 Where am I leaking rewards?", "Where am I leaking the most credit card rewards based on my spending?"],
+  ],
+  credit: [
+    ["📈 Am I safe to apply?", "Based on my credit scores and hard enquiries, am I safe to apply for a new card or upgrade right now?"],
+    ["🧹 Impact of closing cards", "If I close redundant low-spend cards, how will it affect my credit utilization and average card age?"],
+  ],
+  recommender: [
+    ["🎯 Refine my card stack", "Critique my recommended card stack — what changes if I want a simpler 4–5 card setup with minimal annual fees?"],
+    ["✈️ Normal vs travel year", "How does my optimal card stack change in a normal low-travel year versus a heavy international travel year?"],
+    ["🧹 Which cards to close?", "Look at the cards in my statements and tell me clearly which ones to keep, close, or upgrade first."],
+  ],
+};
+
+function renderContextStarterChips(viewName) {
+  const wrap = document.getElementById("ai-starter-chips");
+  if (!wrap) return;
+  const list = TAB_STARTER_PROMPTS[viewName] || TAB_STARTER_PROMPTS.overview;
+  wrap.innerHTML = list
+    .map(([label, prompt]) => `<button type="button" class="ai-chip" data-prompt="${escapeHtml(prompt)}">${escapeHtml(label)}</button>`)
+    .join("");
+  wrap.querySelectorAll(".ai-chip").forEach((chip) => {
+    chip.addEventListener("click", () => sendAiQuestion(chip.dataset.prompt || ""));
+  });
+}
+
+function openAiDrawer({ openSettings = false, prefill = "" } = {}) {
+  const drawer = document.getElementById("ai-drawer");
+  const backdrop = document.getElementById("ai-drawer-backdrop");
+  if (!drawer) return;
+  drawer.classList.add("open");
+  drawer.setAttribute("aria-hidden", "false");
+  backdrop?.classList.remove("hidden");
+  renderContextStarterChips(state.currentView || "overview");
+  loadAiStatus().then(() => {
+    if (openSettings) {
+      document.getElementById("ai-settings-panel")?.classList.remove("hidden");
+    }
+  });
+  if (prefill) {
+    const inp = document.getElementById("ai-chat-input");
+    if (inp) {
+      inp.value = prefill;
+      inp.focus();
+    }
+  }
+}
+
+function closeAiDrawer() {
+  const drawer = document.getElementById("ai-drawer");
+  const backdrop = document.getElementById("ai-drawer-backdrop");
+  if (!drawer) return;
+  drawer.classList.remove("open");
+  drawer.setAttribute("aria-hidden", "true");
+  backdrop?.classList.add("hidden");
+}
+
+function renderAiModelDropdown(provider, models, currentModel, sourceNote = "") {
+  const sel = document.getElementById("ai-model-select");
+  const customInput = document.getElementById("ai-model-custom");
+  const srcNote = document.getElementById("ai-models-source");
   const baseInput = document.getElementById("ai-base-url");
   const keyField = document.getElementById("ai-key-field");
   const baseField = document.getElementById("ai-baseurl-field");
   const helpLink = document.getElementById("ai-key-help-link");
-  if (!dl || !modelInput) return;
+  if (!sel) return;
 
-  const opts = (state.aiStatus?.model_options && state.aiStatus.model_options[provider]) || [];
-  dl.innerHTML = opts.map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`).join("");
-  if (currentModel) {
-    modelInput.value = currentModel;
+  const opts = models && models.length ? models : ((state.aiStatus?.model_options && state.aiStatus.model_options[provider]) || []);
+  sel.innerHTML =
+    opts.map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`).join("") +
+    `<option value="__custom__">Custom model ID...</option>`;
+
+  const knownIds = new Set(opts.map((o) => o.id));
+  if (currentModel && knownIds.has(currentModel)) {
+    sel.value = currentModel;
+    if (customInput) { customInput.classList.add("hidden"); customInput.value = ""; }
+  } else if (currentModel) {
+    sel.value = "__custom__";
+    if (customInput) { customInput.classList.remove("hidden"); customInput.value = currentModel; }
   } else if (opts.length) {
-    modelInput.value = opts[0].id;
+    sel.value = opts[0].id;
+    if (customInput) { customInput.classList.add("hidden"); customInput.value = ""; }
   }
 
+  if (srcNote) srcNote.textContent = sourceNote || "";
   if (keyField) keyField.style.display = provider === "ollama" ? "none" : "";
   if (baseField) baseField.style.display = provider === "gemini" ? "none" : "";
   if (helpLink) helpLink.style.display = provider === "gemini" ? "" : "none";
@@ -1908,6 +2003,41 @@ function populateAiModelOptions(provider, currentModel) {
   }
 }
 
+async function fetchLiveAiModels(provider, currentModel = "", forceRefresh = false) {
+  const srcNote = document.getElementById("ai-models-source");
+  const refreshBtn = document.getElementById("btn-ai-refresh-models");
+  const draftKey = document.getElementById("ai-api-key")?.value.trim() || "";
+  const draftBase = document.getElementById("ai-base-url")?.value.trim() || "";
+
+  // Render presets immediately while fetching live models in background
+  renderAiModelDropdown(provider, null, currentModel, "Fetching live models...");
+  if (refreshBtn) refreshBtn.disabled = true;
+
+  try {
+    const res = await fetch("/api/ai/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider,
+        api_key: draftKey,
+        base_url: draftBase,
+        force_refresh: forceRefresh,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok && data.models) {
+      const prefix = data.source === "live" ? "🟢 " : "ℹ️ ";
+      renderAiModelDropdown(provider, data.models, currentModel, prefix + (data.note || ""));
+    } else if (srcNote) {
+      srcNote.textContent = "Showing presets.";
+    }
+  } catch (_) {
+    if (srcNote) srcNote.textContent = "Offline — showing starter presets.";
+  } finally {
+    if (refreshBtn) refreshBtn.disabled = false;
+  }
+}
+
 async function loadAiStatus() {
   try {
     const res = await fetch(`/api/ai/status?months=${state.months}`);
@@ -1916,31 +2046,34 @@ async function loadAiStatus() {
 
     const badge = document.getElementById("ai-provider-badge");
     const ctxBadge = document.getElementById("ai-context-badge");
+    const dot = document.getElementById("topbar-ai-dot");
     const provSel = document.getElementById("ai-provider");
     const baseInput = document.getElementById("ai-base-url");
     const settingsPanel = document.getElementById("ai-settings-panel");
 
+    if (dot) dot.classList.toggle("ready", Boolean(st.has_key));
+
     if (badge) {
       if (st.has_key) {
         badge.className = "badge badge-green";
-        const mode = st.provider === "ollama" ? "Local Offline" : st.provider.toUpperCase();
+        const mode = st.provider === "ollama" ? "Offline" : st.provider.toUpperCase();
         badge.textContent = `✓ ${mode} · ${st.model}`;
       } else {
         badge.className = "badge badge-amber";
-        badge.textContent = `⚠️ ${st.provider.toUpperCase()} key not set — click AI Settings or Copy Prompt`;
+        badge.textContent = `⚠️ Set ${st.provider.toUpperCase()} Key`;
       }
     }
 
     if (ctxBadge && st.context_stats) {
       const cs = st.context_stats;
       ctxBadge.textContent = cs.has_data
-        ? `Context ready: ${cs.transactions} txns · ${cs.cards} cards (${cs.months}M window, PII-stripped)`
-        : "No statements loaded yet — upload PDFs or try Demo Mode";
+        ? `${cs.transactions} txns · ${cs.cards} cards (${cs.months}M, PII-stripped)`
+        : "No statements loaded yet";
     }
 
     if (provSel) provSel.value = st.provider;
     if (baseInput) baseInput.value = st.base_url || "";
-    populateAiModelOptions(st.provider, st.model);
+    fetchLiveAiModels(st.provider, st.model, false);
 
     if (settingsPanel && !st.has_key) {
       settingsPanel.classList.remove("hidden");
@@ -2013,18 +2146,46 @@ async function sendAiQuestion(questionText) {
 }
 
 function initAiAdvisor() {
+  document.getElementById("btn-open-ai-drawer")?.addEventListener("click", () => openAiDrawer());
+  document.getElementById("btn-close-ai-drawer")?.addEventListener("click", closeAiDrawer);
+  document.getElementById("ai-drawer-backdrop")?.addEventListener("click", closeAiDrawer);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAiDrawer();
+  });
+
   document.getElementById("btn-ai-toggle-settings")?.addEventListener("click", () => {
     document.getElementById("ai-settings-panel")?.classList.toggle("hidden");
   });
 
   document.getElementById("ai-provider")?.addEventListener("change", (e) => {
-    populateAiModelOptions(e.target.value, "");
+    fetchLiveAiModels(e.target.value, "", true);
+  });
+
+  document.getElementById("btn-ai-refresh-models")?.addEventListener("click", () => {
+    const prov = document.getElementById("ai-provider")?.value || "gemini";
+    const curSel = document.getElementById("ai-model-select")?.value || "";
+    fetchLiveAiModels(prov, curSel === "__custom__" ? "" : curSel, true);
+  });
+
+  document.getElementById("ai-model-select")?.addEventListener("change", (e) => {
+    const customInput = document.getElementById("ai-model-custom");
+    if (!customInput) return;
+    if (e.target.value === "__custom__") {
+      customInput.classList.remove("hidden");
+      customInput.focus();
+    } else {
+      customInput.classList.add("hidden");
+    }
   });
 
   document.getElementById("ai-config-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const provider = document.getElementById("ai-provider")?.value || "gemini";
-    const model = document.getElementById("ai-model")?.value.trim() || "";
+    const selVal = document.getElementById("ai-model-select")?.value || "";
+    const model =
+      selVal === "__custom__"
+        ? document.getElementById("ai-model-custom")?.value.trim() || ""
+        : selVal;
     const apiKeyVal = document.getElementById("ai-api-key")?.value.trim();
     const baseUrl = document.getElementById("ai-base-url")?.value.trim() || "";
 
@@ -2043,10 +2204,13 @@ function initAiAdvisor() {
     }
     const keyInput = document.getElementById("ai-api-key");
     if (keyInput) keyInput.value = "";
-    showToast("Saved AI Advisor config locally to secrets/config.yaml!", "success");
+    showToast(`Saved AI config (${provider} · ${model}) locally!`, "success");
     await loadAiStatus();
     if (state.aiStatus?.has_key) {
       document.getElementById("ai-settings-panel")?.classList.add("hidden");
+    }
+    if (state.currentView === "recommender") {
+      loadRecommendations("auto", false);
     }
   });
 
@@ -2069,9 +2233,8 @@ function initAiAdvisor() {
     }
   });
 
-  document.querySelectorAll(".ai-chip").forEach((chip) => {
-    chip.addEventListener("click", () => sendAiQuestion(chip.dataset.prompt || ""));
-  });
+  renderContextStarterChips("overview");
+  loadAiStatus();
 
   const inputEl = document.getElementById("ai-chat-input");
   inputEl?.addEventListener("keydown", (e) => {
