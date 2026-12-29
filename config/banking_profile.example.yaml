@@ -1,0 +1,29 @@
+# Optional personal banking profile template.
+# Copy to `data/banking_profile.yaml` (gitignored) to give the AI Advisor & reports
+# richer context about your salary tier, active cards, and savings goals.
+
+profile:
+  employer: "Your Company"
+  role: "Software Engineer"
+  monthly_net_salary_inr: 150000
+  salary_account_bank: "HDFC Bank"
+  annual_itr_inr: "25,00,000"
+  reward_preference: "Mix (cashback for dining/groceries/UPI + travel points for flights/hotels)"
+  upcoming_large_spends: "Annual insurance, domestic & international travel"
+
+active_credit_cards:
+  - bank: "HDFC Bank"
+    shared_limit_inr: 500000
+    cards:
+      - name: "HDFC Regalia Gold"
+        fee_status: "FYF"
+  - bank: "ICICI Bank"
+    shared_limit_inr: 400000
+    cards:
+      - name: "ICICI Amazon Pay"
+        fee_status: "LTF"
+  - bank: "HSBC India"
+    limit_inr: 300000
+    cards:
+      - name: "HSBC Live+"
+        fee_status: "Paid"

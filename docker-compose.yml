@@ -1,0 +1,18 @@
+services:
+  cardlens:
+    build: .
+    container_name: cardlens
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      # Optional: pass API keys via env instead of secrets/config.yaml
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      # If using Ollama on host machine from Docker:
+      # - CARDLENS_AI_PROVIDER=ollama
+      # - CARDLENS_AI_BASE_URL=http://host.docker.internal:11434/v1
+    volumes:
+      - ./data:/app/data
+      - ./secrets:/app/secrets
+      - ./card_statement:/app/card_statement
+    restart: unless-stopped

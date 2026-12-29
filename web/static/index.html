@@ -1,0 +1,1064 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CardLens — Indian Credit Card Spend Analyzer & Optimizer</title>
+  <link rel="icon" type="image/png" href="/static/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="/static/logo.png" alt="CardLens Logo" class="brand-logo-img" />
+        <div>
+          <div class="brand-name">CardLens</div>
+          <div class="brand-sub">India Credit Card OS</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-view="overview">
+          <span class="nav-icon">📊</span>
+          <span class="nav-text"><strong>Dashboard</strong><small>Spending snapshot</small></span>
+        </button>
+        <button class="nav-item" data-view="journey">
+          <span class="nav-icon">🧭</span>
+          <span class="nav-text"><strong>Card Journey</strong><small>Timeline &amp; yearly growth</small></span>
+        </button>
+        <button class="nav-item" data-view="insights">
+          <span class="nav-icon">🔥</span>
+          <span class="nav-text"><strong>Spend Insights</strong><small>Leaks, habits &amp; heatmap</small></span>
+        </button>
+        <button class="nav-item" data-view="transactions">
+          <span class="nav-icon">🧾</span>
+          <span class="nav-text"><strong>Transactions</strong><small>Search every swipe</small></span>
+        </button>
+        <button class="nav-item" data-view="points">
+          <span class="nav-icon">💎</span>
+          <span class="nav-text"><strong>Reward Points</strong><small>Unredeemed balance</small></span>
+        </button>
+        <button class="nav-item" data-view="audit">
+          <span class="nav-icon">🛡️</span>
+          <span class="nav-text"><strong>Reward Audit</strong><small>Check shortfalls &amp; disputes</small></span>
+        </button>
+        <button class="nav-item" data-view="credit">
+          <span class="nav-icon">📈</span>
+          <span class="nav-text"><strong>Credit Score</strong><small>CIBIL, Experian, CRIF &amp; Equifax</small></span>
+        </button>
+        <button class="nav-item" data-view="recommender">
+          <span class="nav-icon">🎯</span>
+          <span class="nav-text"><strong>Best Cards For You</strong><small>Personalized card stack</small></span>
+        </button>
+        <button class="nav-item" data-view="advisor">
+          <span class="nav-icon">✨</span>
+          <span class="nav-text"><strong>AI Advisor</strong><small>Chat with your spend</small></span>
+        </button>
+        <button class="nav-item" data-view="connect">
+          <span class="nav-icon">📧</span>
+          <span class="nav-text"><strong>Connect &amp; Import</strong><small>Gmail sync &amp; PDFs</small></span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="privacy-badge">
+          <span class="dot"></span> 100% Local &amp; Private
+        </div>
+        <p class="sidebar-note">
+          Statements are decrypted in memory and stored locally in SQLite. Nothing leaves your computer.
+        </p>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">Dashboard</h1>
+          <p id="page-subtitle" class="subtitle">Your complete credit card spending snapshot in plain English</p>
+        </div>
+        <div class="topbar-actions">
+          <div class="window-picker" id="window-picker" title="Choose how many recent months to analyze">
+            <button class="pill" data-months="6">6M</button>
+            <button class="pill active" data-months="12">12M</button>
+            <button class="pill" data-months="24">24M</button>
+            <button class="pill" data-months="60">All</button>
+          </div>
+          <a href="/api/export.csv" class="btn btn-outline" download>⬇ Export CSV</a>
+          <button class="btn btn-primary" id="btn-quick-import">+ Add Statements</button>
+        </div>
+      </header>
+
+      <!-- Always-visible Data Coverage Banner -->
+      <div id="coverage-banner" class="coverage-banner hidden">
+        <div class="coverage-left">
+          <span class="coverage-icon">📅</span>
+          <div>
+            <strong id="coverage-range">Statements loaded: —</strong>
+            <span class="coverage-sub" id="coverage-next">Next sync fetches only new statements after your last synced date.</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-check-new">↻ Check for New Statements</button>
+      </div>
+
+      <!-- Live Background Sync Banner -->
+      <div id="sync-banner" class="sync-banner hidden">
+        <div class="sync-banner-left">
+          <div class="spinner" id="sync-spinner"></div>
+          <div>
+            <div class="sync-title" id="sync-title">Still fetching statements in the background...</div>
+            <div class="sync-detail" id="sync-detail">Connecting to Gmail...</div>
+          </div>
+        </div>
+        <div class="sync-progress-wrap">
+          <div class="sync-progress-bar">
+            <div class="sync-progress-fill" id="sync-progress-fill" style="width: 10%"></div>
+          </div>
+          <div class="sync-stats" id="sync-stats">0 / 0 emails</div>
+        </div>
+      </div>
+
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- Demo Mode Banner -->
+      <div id="demo-banner" class="demo-banner hidden">
+        <div>
+          <strong>🧪 Demo Mode Active</strong>
+          <span>Viewing synthetic Indian credit card spend data. Clear demo data before importing your real statements.</span>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-clear-demo">Clear Demo Data</button>
+      </div>
+
+      <!-- Empty State -->
+      <section id="empty-state" class="card empty-card hidden">
+        <h2>Welcome to CardLens</h2>
+        <p>No credit card transactions found yet. Connect your Gmail, drag-and-drop statement PDFs, or load synthetic demo data to explore immediately.</p>
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+          <button class="btn btn-primary" onclick="switchView('connect')">Connect Gmail or Upload PDFs</button>
+          <button class="btn btn-outline" id="btn-load-demo">🚀 Try Instant Demo Data</button>
+        </div>
+      </section>
+
+      <!-- VIEW: DASHBOARD (OVERVIEW) -->
+      <section id="view-overview" class="view active">
+        <!-- Beginner-Friendly Quick Guide (Dismissible) -->
+        <div id="quick-guide" class="guide-strip">
+          <div class="guide-header">
+            <div>
+              <strong>👋 New here? Explore your money in 3 clicks</strong>
+              <span class="muted">Not sure where to look first? Start with any of these guided views:</span>
+            </div>
+            <button type="button" class="btn-icon-close" id="btn-dismiss-guide" title="Dismiss guide">✕</button>
+          </div>
+          <div class="guide-cards">
+            <button type="button" class="guide-card" onclick="switchView('journey')">
+              <span class="guide-step">1</span>
+              <div>
+                <strong>See Your Card Journey →</strong>
+                <p>How your monthly spend &amp; cards evolved year over year</p>
+              </div>
+            </button>
+            <button type="button" class="guide-card" onclick="switchView('insights')">
+              <span class="guide-step">2</span>
+              <div>
+                <strong>Spot Reward Leaks →</strong>
+                <p>Heatmap showing which card you used for each category</p>
+              </div>
+            </button>
+            <button type="button" class="guide-card" onclick="switchView('recommender')">
+              <span class="guide-step">3</span>
+              <div>
+                <strong>Get Your Best Card Stack →</strong>
+                <p>Exact Indian cards &amp; daily swipe rules for your spend</p>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <div class="kpi-grid" id="kpi-grid"></div>
+
+        <!-- Plain-English Takeaways -->
+        <div class="insight-summary-card" id="plain-insights-card">
+          <div class="insight-summary-title">💡 Your Spending in Plain English</div>
+          <ul id="plain-insights-list" class="insight-list"></ul>
+        </div>
+
+        <div class="grid-2-1">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Monthly Spend Trend</h3>
+                <span class="muted">Net billed spend (blue) vs refunds/credits (green) over the last 18 months</span>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="chart-monthly"></canvas></div>
+            <div class="chart-explain">
+              <strong>Why this matters:</strong> Helps you spot seasonal spikes (festivals, travel, electronics) vs your steady baseline living cost, and verify refunds aren't inflating your spend.
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>UPI QR vs Standard Card Split</h3>
+                <span class="muted">Separates true offline local QR scans from online UPI &amp; card swipes</span>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="chart-upi-split"></canvas></div>
+            <div class="chart-explain">
+              <strong>Why this matters:</strong> RuPay UPI cards only earn extra on <em>offline local QR scans</em> — online UPI (Swiggy/Amazon) earns far more on regular 5%–10% credit cards.
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Spend by MCC Category</h3>
+                <span class="muted">Where your money actually goes, grouped by Merchant Category Code</span>
+              </div>
+            </div>
+            <div class="chart-box tall"><canvas id="chart-categories"></canvas></div>
+            <div class="chart-explain">
+              <strong>How to use this:</strong> Banks decide cashback &amp; points based on MCC categories. Match your top 3 bars here to high-multiplier cards (e.g., 10% Dining/Grocery, 15%+ Travel).
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Spend by Credit Card</h3>
+                <span class="muted">Total net spend routed through each card in your wallet</span>
+              </div>
+            </div>
+            <div class="chart-box tall"><canvas id="chart-cards"></canvas></div>
+            <div class="chart-explain">
+              <strong>How to use this:</strong> Shows which cards are doing the heavy lifting, which paid cards are close to annual fee waivers, and which idle cards you can safely close.
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Top 10 Merchants</h3>
+              <span class="muted">The exact brands receiving the biggest share of your credit card spend</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Merchant</th>
+                  <th>Category</th>
+                  <th class="num">Transactions</th>
+                  <th class="num">Net Spend</th>
+                </tr>
+              </thead>
+              <tbody id="top-merchants-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: CARD JOURNEY (NEW!) -->
+      <section id="view-journey" class="view">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Monthly Spend Stacked by Top Categories</h3>
+              <span class="muted">See exactly which category drove every high-spend month (last 14 months)</span>
+            </div>
+          </div>
+          <div class="chart-box tall"><canvas id="chart-cat-stack"></canvas></div>
+          <div class="chart-explain">
+            <strong>How to read this:</strong> Each bar is a month split by your top 5 categories. Tall spikes from <em>Travel</em> or <em>Shopping</em> show one-off events, while the bottom layers show your predictable recurring spend.
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Year-over-Year Spend &amp; Wallet Evolution</h3>
+                <span class="muted">Monthly average spend (bars) vs number of active cards (line) each year</span>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="chart-yearly"></canvas></div>
+            <div class="chart-explain">
+              <strong>What to look for:</strong> Tracks how your lifestyle spending scaled over the years alongside how many cards you actively juggled.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Yearly Breakdown Summary</h3>
+                <span class="muted">Total spend, monthly pace, and average swipe size per calendar year</span>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Year</th>
+                    <th class="num">Months</th>
+                    <th class="num">Active Cards</th>
+                    <th class="num">Avg Swipe</th>
+                    <th class="num">Monthly Avg</th>
+                    <th class="num">Total Net</th>
+                  </tr>
+                </thead>
+                <tbody id="yearly-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Credit Card Lifecycle Timeline</h3>
+              <span class="muted">Chronological view of when each card entered your wallet, how long it stayed active, and lifetime spend</span>
+            </div>
+          </div>
+          <div id="card-timeline-container" class="timeline-list"></div>
+          <div class="chart-explain">
+            <strong>Why this is useful:</strong> Lets you trace your full card progression from starter cards to premium cards, and quickly spot older cards that haven't been swiped in months.
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: SPEND INSIGHTS -->
+      <section id="view-insights" class="view">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Card × Category Spend Routing Heatmap</h3>
+              <span class="muted">Darker blue cells = higher spend. Spot where you swiped the wrong card!</span>
+            </div>
+          </div>
+          <div class="table-wrap" id="heatmap-container"></div>
+          <div class="chart-explain">
+            <strong>How to read this (Beginner Tip):</strong> Look across each row (e.g., <em>Dining</em> or <em>Travel</em>). Ideally, 1 dark blue box sits under your best reward card for that row. If spend is scattered across low-reward cards, that's free money left on the table.
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Ticket Size Distribution ("Barbell" Pattern)</h3>
+                <span class="muted">Compares % of swipe count (grey) vs % of total rupee spend (blue)</span>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="chart-barbell"></canvas></div>
+            <div class="chart-explain">
+              <strong>Why this matters:</strong> Most people make 60%+ of their swipes under ₹500 (small coffee/UPI scans), yet those account for &lt;10% of total money spent. Focus your reward optimization on the big blue bars on the right!
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Day-of-Week Spending Rhythm</h3>
+                <span class="muted">Total debit spend by weekday (weekends highlighted in purple)</span>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="chart-dow"></canvas></div>
+            <div class="chart-explain">
+              <strong>Why this matters:</strong> Reveals whether your big expenses happen on weekends (dining/travel/malls) or weekdays (utilities, online shopping, office commutes).
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: TRANSACTIONS -->
+      <section id="view-transactions" class="view">
+        <div class="card">
+          <div class="filter-bar">
+            <input type="text" id="tx-search" placeholder="Search merchant (e.g. Swiggy, Indigo, Amazon)..." />
+            <select id="tx-month"><option value="">All Months</option></select>
+            <select id="tx-card"><option value="">All Cards</option></select>
+            <select id="tx-category"><option value="">All Categories</option></select>
+            <select id="tx-type">
+              <option value="">All Types</option>
+              <option value="DEBIT">Debit</option>
+              <option value="CREDIT">Credit / Refund</option>
+            </select>
+            <button class="btn btn-primary" id="tx-apply">Filter</button>
+          </div>
+          <div class="tx-meta" id="tx-count-label">Loading transactions...</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Card</th>
+                  <th>Merchant</th>
+                  <th>Category</th>
+                  <th>Type</th>
+                  <th class="num">Amount</th>
+                </tr>
+              </thead>
+              <tbody id="tx-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: REWARD POINTS -->
+      <section id="view-points" class="view">
+        <div class="banner-card" id="points-banner">
+          <div>
+            <div class="banner-label">Total Unredeemed Reward Value</div>
+            <div class="banner-value" id="points-total">₹0</div>
+            <div class="banner-sub">Parsed automatically from your latest archived PDF statements</div>
+          </div>
+          <button class="btn btn-outline-light" id="btn-refresh-points">↻ Rescan Statements</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Points Balance by Card</h3>
+              <span class="muted">Closing reward points, point valuation, and recommended redemption action</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Card</th>
+                  <th>Latest Statement</th>
+                  <th class="num">Closing Points</th>
+                  <th class="num">Value / Pt</th>
+                  <th class="num">Est. Value (₹)</th>
+                  <th>Best Redemption Action</th>
+                </tr>
+              </thead>
+              <tbody id="points-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: REWARD AUDIT & DISPUTE CHECKER -->
+      <section id="view-audit" class="view">
+        <div class="kpi-grid" id="audit-kpi-grid"></div>
+
+        <!-- Per-Card Multi-Month Rolling Reconciliation (handles 1-2 month bonus lags cleanly!) -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Card-Level Rolling Reconciliation (Last 5 Cycles Combined)</h3>
+              <span class="muted">Accounts for 1–2 month delayed bonus credits (like HDFC PhonePe Ultimo &amp; SBI PhonePe) so you see true net shortfalls without false alarms</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Card &amp; Credit Timing Rule</th>
+                  <th>Period Audited</th>
+                  <th class="num">Total Spend</th>
+                  <th class="num">Total Expected</th>
+                  <th class="num">Total Credited</th>
+                  <th class="num">Net Diff (₹)</th>
+                  <th>Verdict</th>
+                </tr>
+              </thead>
+              <tbody id="audit-rollup-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Cycle-by-Cycle Breakdown (Spend Month → Statement Month)</h3>
+              <span class="muted">Each statement generated in month M bills month M-1's transactions. Click Draft Dispute on any genuine shortfall.</span>
+            </div>
+            <div class="filter-bar" style="margin-bottom:0;">
+              <select id="audit-status-filter">
+                <option value="">All Statuses</option>
+                <option value="shortfall">⚠️ Shortfalls Only</option>
+                <option value="pending_lag">⏳ Pending Bonus Lag</option>
+                <option value="verified">✅ Verified OK</option>
+                <option value="bonus">✨ Bonus / Extra</option>
+              </select>
+              <select id="audit-card-filter">
+                <option value="">All Cards</option>
+              </select>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-audit">↻ Re-Audit</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Card &amp; Applied Policy</th>
+                  <th>Spend → Stmt</th>
+                  <th class="num">Spend</th>
+                  <th class="num">Expected</th>
+                  <th class="num">Bank Credited</th>
+                  <th class="num">Diff (₹)</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="audit-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Expected Reward Breakdown Modal (Transaction-by-Transaction Math) -->
+      <div id="breakdown-modal" class="modal-backdrop hidden">
+        <div class="modal-card" style="max-width:780px;">
+          <div class="modal-header">
+            <div>
+              <h3 id="bd-modal-title">Expected Reward Breakdown</h3>
+              <span class="muted" id="bd-modal-policy">Policy details</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <a href="#" target="_blank" rel="noopener" id="bd-modal-pdf-link" class="btn btn-primary btn-sm hidden">📄 Open Statement PDF</a>
+              <button type="button" class="btn-icon-close" id="btn-close-bd-modal">✕</button>
+            </div>
+          </div>
+          <div id="bd-modal-summary" class="chart-explain" style="margin-top:0;margin-bottom:12px;"></div>
+          <div class="table-wrap" style="max-height:55vh;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Merchant</th>
+                  <th>Category</th>
+                  <th class="num">Amount</th>
+                  <th>Rule / Tier</th>
+                  <th class="num">Expected</th>
+                </tr>
+              </thead>
+              <tbody id="bd-modal-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dispute Email Modal -->
+      <div id="dispute-modal" class="modal-backdrop hidden">
+        <div class="modal-card">
+          <div class="modal-header">
+            <div>
+              <h3 id="modal-title">Draft Bank Reward Dispute Email</h3>
+              <span class="muted" id="modal-to">To: customercare@bank.com</span>
+            </div>
+            <button type="button" class="btn-icon-close" id="btn-close-modal">✕</button>
+          </div>
+          <div class="field" style="margin-bottom:10px;">
+            <label>Subject</label>
+            <input type="text" id="modal-subject" readonly />
+          </div>
+          <div class="field" style="margin-bottom:14px;">
+            <label>Email Body (Edit your name &amp; last 4 digits before sending)</label>
+            <textarea id="modal-body" rows="12"></textarea>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-primary" id="btn-copy-dispute">📋 Copy Email Text</button>
+            <a href="#" class="btn btn-outline" id="btn-mailto-dispute">📧 Open in Mail App</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIEW: CREDIT SCORE & BUREAU REPORTS -->
+      <section id="view-credit" class="view">
+        <!-- 1. 4-Bureau Score Cards -->
+        <div class="kpi-grid" id="bureau-cards-grid"></div>
+
+        <!-- 2. Application Readiness & Credit Health Strip -->
+        <div id="credit-health-banner" class="insight-summary-card hidden">
+          <div class="insight-summary-title" id="credit-health-title">Credit Health &amp; Application Readiness</div>
+          <div id="credit-health-details" class="muted" style="font-size:13px;"></div>
+        </div>
+
+        <!-- 3. 5-Factor Credit Score Pillars -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>5-Factor Credit Score Scorecard</h3>
+              <span class="muted">How Indian credit bureaus (CIBIL / Experian / Equifax) weight your profile</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Credit Factor</th>
+                  <th>Weight</th>
+                  <th>Your Metric</th>
+                  <th>Status</th>
+                  <th>Actionable Insight</th>
+                </tr>
+              </thead>
+              <tbody id="bureau-pillars-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 4. Score Trend + Hard Enquiries Velocity Charts -->
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Credit Score Trend Across Bureaus</h3>
+                <span class="muted">CIBIL, Experian, CRIF High Mark &amp; Equifax scores over time</span>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="chart-credit-trend"></canvas></div>
+            <div class="chart-explain">
+              <strong>Sweet spot for Indian premium cards:</strong> Aim for <strong>760+ CIBIL</strong>, <strong>&lt;10%–30% utilization</strong>, <strong>0 late payments</strong>, and <strong>≤2 hard enquiries in 6 months</strong> before applying for HDFC DCB/Infinia, ICICI EPM, or HSBC TravelOne.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Hard Enquiries Velocity (By Month)</h3>
+                <span class="muted">Application clusters tracked from CIBIL alerts &amp; bureau PDFs</span>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="chart-enquiries-vel"></canvas></div>
+            <div class="chart-explain">
+              <strong>Why this matters:</strong> Banks like HDFC, SBI, and HSBC auto-reject when they see too many hard pulls in a 180-day window. Space out new card applications once older enquiries drop off.
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. Parsed Reports & Enquiries History -->
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Uploaded &amp; Synced Bureau Reports</h3>
+                <span class="muted">All saved snapshots across your 4 credit bureaus</span>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Bureau</th>
+                    <th>Date</th>
+                    <th class="num">Score</th>
+                    <th class="num">Active</th>
+                    <th class="num">6M Enq</th>
+                    <th class="num">Late Marks</th>
+                    <th>PDF</th>
+                  </tr>
+                </thead>
+                <tbody id="bureau-reports-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Recent Hard Enquiries</h3>
+                <span class="muted">Extracted from CIBIL enquiry alerts &amp; bureau PDFs</span>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Bank / Lender</th>
+                    <th>Purpose</th>
+                    <th>Bureau</th>
+                  </tr>
+                </thead>
+                <tbody id="bureau-enquiries-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6. Collapsible Import / Upload / Manual Entry Drawer at Bottom -->
+        <details class="card" id="bureau-import-drawer" style="cursor:pointer;">
+          <summary style="font-size:15px;font-weight:700;color:#0f172a;display:flex;align-items:center;justify-content:space-between;">
+            <span>➕ Import or Update Credit Reports (Upload Bureau PDFs · Fetch from Gmail · Quick Log)</span>
+            <span class="badge badge-blue">Click to expand</span>
+          </summary>
+          <div class="grid-2" style="margin-top:18px;cursor:default;">
+            <div>
+              <h4 style="margin-bottom:4px;">Import Credit Bureau Report PDFs</h4>
+              <p class="muted" style="margin-bottom:12px;">Supports CIBIL, Experian, CRIF High Mark &amp; Equifax (decrypted 100% locally)</p>
+              <form id="bureau-upload-form">
+                <div class="dropzone" id="bureau-dropzone">
+                  <input type="file" id="bureau-pdf-files" accept=".pdf" multiple hidden />
+                  <div class="dropzone-icon">🏦</div>
+                  <div class="dropzone-title">Drop CIBIL / Experian / CRIF / Equifax PDFs here</div>
+                  <div class="dropzone-sub">or <span class="link">browse files</span> — passwords tried automatically</div>
+                  <div id="bureau-selected-files" class="selected-files"></div>
+                </div>
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="b-name">First Name (for auto-password)</label>
+                    <input type="text" id="b-name" placeholder="e.g. Rahul" />
+                  </div>
+                  <div class="field">
+                    <label for="b-dob">DOB (DDMMYYYY)</label>
+                    <input type="text" id="b-dob" placeholder="e.g. 15081998" />
+                  </div>
+                  <div class="field">
+                    <label for="b-pan">PAN (Optional, used by Experian/CIBIL)</label>
+                    <input type="password" id="b-pan" placeholder="ABCDE1234F" />
+                  </div>
+                  <div class="field">
+                    <label for="b-pwd">Exact PDF Password (Optional)</label>
+                    <input type="password" id="b-pwd" placeholder="Leave blank for auto-try" />
+                  </div>
+                </div>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;">
+                  <button type="submit" class="btn btn-primary" id="btn-bureau-upload">Parse &amp; Save Bureau PDFs</button>
+                  <button type="button" class="btn btn-outline" id="btn-bureau-gmail">📧 Fetch New Bureau Reports from Gmail</button>
+                </div>
+              </form>
+              <div id="bureau-upload-results" class="upload-results hidden"></div>
+            </div>
+
+            <div>
+              <h4 style="margin-bottom:4px;">Quick Score Entry (GPay / OneScore / CRED)</h4>
+              <p class="muted" style="margin-bottom:12px;">No PDF handy? Log your latest score snapshot in 10 seconds</p>
+              <form id="bureau-manual-form">
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="bm-bureau">Credit Bureau</label>
+                    <select id="bm-bureau">
+                      <option value="CIBIL">TransUnion CIBIL</option>
+                      <option value="Experian">Experian</option>
+                      <option value="CRIF High Mark">CRIF High Mark</option>
+                      <option value="Equifax">Equifax</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="bm-score">Credit Score (300–900)</label>
+                    <input type="number" id="bm-score" min="300" max="900" placeholder="e.g. 785" required />
+                  </div>
+                  <div class="field">
+                    <label for="bm-date">Report Date</label>
+                    <input type="date" id="bm-date" />
+                  </div>
+                  <div class="field">
+                    <label for="bm-enq">Hard Enquiries (Last 6M)</label>
+                    <input type="number" id="bm-enq" min="0" max="50" value="0" />
+                  </div>
+                  <div class="field">
+                    <label for="bm-util">Credit Utilization (%)</label>
+                    <input type="number" id="bm-util" min="0" max="100" step="0.1" value="0" />
+                  </div>
+                  <div class="field">
+                    <label for="bm-late">Late Payments (DPD &gt; 0)</label>
+                    <input type="number" id="bm-late" min="0" max="50" value="0" />
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-primary full-width">Save Score Snapshot</button>
+              </form>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- VIEW: CARD RECOMMENDER -->
+      <section id="view-recommender" class="view">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Personalized Indian Credit Card Optimizer</h3>
+              <span class="muted">Enter your income &amp; reward style — we calculate exact net ₹/year ROI from your actual spend</span>
+            </div>
+          </div>
+          <form id="rec-form" class="rec-form">
+            <div class="field">
+              <label for="rec-salary">Monthly Net Salary (₹)</label>
+              <input type="number" id="rec-salary" value="180000" step="10000" min="25000" />
+            </div>
+            <div class="field">
+              <label for="rec-itr">Annual ITR (₹ Lakhs)</label>
+              <input type="number" id="rec-itr" value="50" step="5" min="3" />
+            </div>
+            <div class="field">
+              <label for="rec-pref">Reward Preference</label>
+              <select id="rec-pref">
+                <option value="hybrid" selected>Hybrid (Cashback + Travel/Accor)</option>
+                <option value="cashback">Pure Cashback (Zero Hassle)</option>
+                <option value="travel">Max Travel / Miles (Accor &amp; Airlines)</option>
+              </select>
+            </div>
+            <div class="field field-btn">
+              <button type="submit" class="btn btn-primary">Recalculate Stack</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Estimated Net Annual Value by Card (After Annual Fees)</h3>
+              <span class="muted">Side-by-side ROI comparison tailored to your real category spend</span>
+            </div>
+          </div>
+          <div class="chart-box"><canvas id="chart-rec-roi"></canvas></div>
+          <div class="chart-explain">
+            <strong>How to read this:</strong> Green bars are cards you are <em>Eligible Today</em> for; amber/slate bars are upgrade targets once you hit spend or salary milestones.
+          </div>
+        </div>
+
+        <div class="rec-grid" id="rec-cards-grid"></div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Daily Card Routing Playbook</h3>
+              <span class="muted">Keep this cheat sheet handy — which card to swipe for every everyday spend</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Spend Category</th>
+                  <th>Recommended Card</th>
+                  <th>Effective Return</th>
+                </tr>
+              </thead>
+              <tbody id="routing-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: AI ADVISOR CHAT -->
+      <section id="view-advisor" class="view">
+        <div class="card ai-toolbar-card">
+          <div class="ai-toolbar">
+            <div class="ai-status-left">
+              <span class="badge badge-blue" id="ai-provider-badge">Checking AI setup...</span>
+              <span class="muted" id="ai-context-badge">Loading anonymized spend context...</span>
+            </div>
+            <div class="ai-toolbar-actions">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-ai-toggle-settings">⚙️ AI Settings</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-ai-copy-prompt" title="Copy PII-free spend summary to paste in Gemini/ChatGPT/Claude without any API key">📋 Copy Prompt (No Key)</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-ai-clear">🗑️ Clear Chat</button>
+            </div>
+          </div>
+
+          <div class="ai-privacy-note">
+            🔒 <strong>Privacy-First AI:</strong> Only anonymized spend totals, category shares, card names, and audit counts are shared (zero card numbers, PAN, emails, phone numbers, or raw PDFs). Gemini runs with <code>store=False</code>, or switch to <strong>Ollama</strong> for 100% offline local AI.
+          </div>
+
+          <!-- Collapsible Provider Configuration -->
+          <div id="ai-settings-panel" class="ai-settings-panel hidden">
+            <form id="ai-config-form">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="ai-provider">AI Provider</label>
+                  <select id="ai-provider">
+                    <option value="gemini">Google Gemini API (Recommended — free key via AI Studio)</option>
+                    <option value="ollama">Ollama (100% Offline Local — no API key needed)</option>
+                    <option value="openai">OpenAI / OpenRouter / Groq (OpenAI-Compatible)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="ai-model">Model</label>
+                  <input type="text" id="ai-model" list="ai-model-datalist" placeholder="e.g. gemini-4-hydrogen" />
+                  <datalist id="ai-model-datalist"></datalist>
+                </div>
+                <div class="field" id="ai-key-field">
+                  <label for="ai-api-key">API Key <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" id="ai-key-help-link" style="font-weight:500;">(Get free Gemini key ↗)</a></label>
+                  <input type="password" id="ai-api-key" placeholder="Leave blank to keep existing saved key" />
+                </div>
+                <div class="field" id="ai-baseurl-field">
+                  <label for="ai-base-url">Base URL (Ollama / OpenRouter / Custom)</label>
+                  <input type="text" id="ai-base-url" placeholder="http://localhost:11434/v1" />
+                </div>
+              </div>
+              <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+                <button type="submit" class="btn btn-primary btn-sm" id="btn-ai-save-cfg">Save AI Config Locally</button>
+                <span class="muted" style="font-size:12px;">Saved only to gitignored <code>secrets/config.yaml</code> (chmod 600). Or use <code>GEMINI_API_KEY</code> env var.</span>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Chat Card -->
+        <div class="card ai-chat-card">
+          <div class="ai-prompts-row" id="ai-starter-chips">
+            <button type="button" class="ai-chip" data-prompt="Where am I leaking the most credit card rewards based on my spending, and how much extra can I save per year?">💸 Where am I leaking rewards?</button>
+            <button type="button" class="ai-chip" data-prompt="Give me a concise daily swipe cheat sheet: which card from my stack should I use for dining, groceries, online shopping, utilities, travel, and UPI?">💳 Best card per category</button>
+            <button type="button" class="ai-chip" data-prompt="Based on my actual spend and fee waiver math, which cards should I keep, close, or upgrade next?">🎯 Keep, close, or upgrade?</button>
+            <button type="button" class="ai-chip" data-prompt="Summarize my unredeemed reward points, reward audit status, and any upcoming annual fee risks.">💎 Audit points &amp; fee waivers</button>
+          </div>
+
+          <div class="ai-chat-log" id="ai-chat-log">
+            <div class="ai-msg ai-msg-assistant">
+              <div class="ai-msg-avatar">✨</div>
+              <div class="ai-msg-bubble">
+                <p><strong>Hi! I'm your CardLens AI Advisor.</strong></p>
+                <p>Ask me anything about your spending patterns, reward leaks, fee waivers, or which Indian credit cards fit your actual MCC spend. Click any quick question above or type your own below.</p>
+              </div>
+            </div>
+          </div>
+
+          <form id="ai-chat-form" class="ai-chat-input-row">
+            <textarea id="ai-chat-input" rows="2" placeholder="Ask about your spending, best card for an upcoming purchase, reward leaks, or upgrade math... (Enter to send, Shift+Enter for new line)"></textarea>
+            <button type="submit" class="btn btn-primary" id="btn-ai-send">Send →</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- VIEW: GMAIL & PDF IMPORT -->
+      <section id="view-connect" class="view">
+        <div class="grid-2">
+          <!-- Gmail OAuth Card -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>1. Connect Gmail (Auto-Sync)</h3>
+                <span class="muted">Read-only Gmail OAuth 2.0 to fetch statements &amp; alerts</span>
+              </div>
+            </div>
+            <div id="gmail-status-box" class="status-box">Checking Gmail OAuth status...</div>
+            <div class="field" style="margin-bottom:14px;">
+              <label for="journey-start">When did your credit card journey start? (First-time backfill only)</label>
+              <input type="month" id="journey-start" value="2023-04" />
+              <span class="muted" style="font-size:11.5px;">Used only for your first sync. After backfill, CardLens automatically fetches only new/missing statements after your latest synced date.</span>
+            </div>
+            <div class="gmail-actions" style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button type="button" id="btn-gmail-sync" class="btn btn-primary">↻ Check for New Statements</button>
+              <a href="/api/gmail/connect" id="btn-gmail-connect" class="btn btn-outline">Connect Another Gmail (OAuth)</a>
+            </div>
+            <details class="help-box" id="oauth-setup-details" style="cursor:pointer;">
+              <summary style="font-weight:600;color:#0f172a;">⚙️ Configure 1-Click Google OAuth Sign-In (Optional — for hosting/sharing)</summary>
+              <div style="margin-top:10px;cursor:default;">
+                <p style="margin-bottom:8px;">
+                  Google requires a registered OAuth Client ID to read Gmail. Once you host CardLens with your Client ID, external users get a true <strong>1-click Sign in with Google</strong> button with zero setup.
+                </p>
+                <div class="form-grid-2" style="margin-bottom:8px;">
+                  <div class="field">
+                    <label for="oauth-cid">Google Client ID</label>
+                    <input type="text" id="oauth-cid" placeholder="xxxx.apps.googleusercontent.com" />
+                  </div>
+                  <div class="field">
+                    <label for="oauth-csec">Google Client Secret</label>
+                    <input type="password" id="oauth-csec" placeholder="GOCSPX-..." />
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <button type="button" id="btn-save-oauth" class="btn btn-primary btn-sm">Save OAuth Credentials</button>
+                  <label class="btn btn-outline btn-sm" style="margin:0;cursor:pointer;">
+                    📁 Or Upload credentials.json
+                    <input type="file" id="oauth-json-file" accept=".json" hidden />
+                  </label>
+                </div>
+                <p style="margin-top:8px;font-size:11.5px;color:#64748b;">
+                  Authorized redirect URI in Google Cloud Console: <code>http://127.0.0.1:8000/api/gmail/callback</code> (or your hosted domain).
+                </p>
+              </div>
+            </details>
+          </div>
+
+          <!-- PDF Upload Card -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>2. Upload Statement PDFs</h3>
+                <span class="muted">Works immediately with zero OAuth setup — supports encrypted PDFs</span>
+              </div>
+            </div>
+            <form id="upload-form">
+              <div class="dropzone" id="dropzone">
+                <input type="file" id="pdf-files" accept=".pdf" multiple hidden />
+                <div class="dropzone-icon">📄</div>
+                <div class="dropzone-title">Drop credit card PDF statements here</div>
+                <div class="dropzone-sub">or <span class="link" id="browse-trigger">browse files</span> (Axis, HDFC, ICICI, SBI, IDFC, IndusInd, Yes Bank)</div>
+                <div id="selected-files" class="selected-files"></div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="up-bank">Bank (Optional)</label>
+                  <select id="up-bank">
+                    <option value="auto">Auto-Detect</option>
+                    <option value="hdfc">HDFC Bank</option>
+                    <option value="axis">Axis Bank</option>
+                    <option value="icici">ICICI Bank</option>
+                    <option value="sbi">SBI Card</option>
+                    <option value="idfc">IDFC FIRST</option>
+                    <option value="indusind">IndusInd Bank</option>
+                    <option value="yes">Yes Bank</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="up-pwd">Exact PDF Password (Optional)</label>
+                  <input type="password" id="up-pwd" placeholder="Leave blank for auto-try" />
+                </div>
+                <div class="field">
+                  <label for="up-name">First Name (for auto-password)</label>
+                  <input type="text" id="up-name" placeholder="e.g. Rahul" />
+                </div>
+                <div class="field">
+                  <label for="up-dob">DOB (DDMMYYYY)</label>
+                  <input type="text" id="up-dob" placeholder="e.g. 15081998" />
+                </div>
+              </div>
+              <div class="field">
+                <label for="up-last4">Card Last 4 Digits (comma-separated, optional)</label>
+                <input type="text" id="up-last4" placeholder="e.g. 1234, 5678" />
+              </div>
+
+              <button type="submit" class="btn btn-primary full-width" id="btn-upload-submit">
+                Decrypt, Parse &amp; Import PDFs
+              </button>
+            </form>
+            <div id="upload-results" class="upload-results hidden"></div>
+          </div>
+        </div>
+
+        <!-- Statement Completeness & Missing Months Auditor -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Statement Completeness &amp; Missing Months Check</h3>
+              <span class="muted" id="stmt-cov-summary">Checks every card's archived PDFs from first to latest statement to flag any missing months you can manually upload</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Card</th>
+                  <th>Coverage Range</th>
+                  <th class="num">PDFs Found</th>
+                  <th>Missing Months</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="stmt-cov-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

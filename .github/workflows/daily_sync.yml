@@ -1,0 +1,64 @@
+name: Daily Credit Card Spend Sync
+
+on:
+  schedule:
+    # Runs daily at 04:00 UTC = 09:30 AM IST
+    - cron: "0 4 * * *"
+  # Allows triggering a sync manually from the GitHub Actions tab anytime
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Lookback window in days (leave blank for default)"
+        required: false
+        default: ""
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore local SQLite state cache
+        uses: actions/cache@v4
+        with:
+          path: data/spend.db
+          key: cc-spend-db-${{ github.run_id }}
+          restore-keys: |
+            cc-spend-db-
+
+      - name: Materialize encrypted secrets
+        env:
+          CONFIG_YAML_B64: ${{ secrets.CONFIG_YAML_B64 }}
+          CREDENTIALS_JSON_B64: ${{ secrets.CREDENTIALS_JSON_B64 }}
+          TOKEN_PERSONAL_JSON_B64: ${{ secrets.TOKEN_PERSONAL_JSON_B64 }}
+          TOKEN_COLLEGE_JSON_B64: ${{ secrets.TOKEN_COLLEGE_JSON_B64 }}
+        run: |
+          mkdir -p secrets data
+          echo "$CONFIG_YAML_B64" | base64 -d > secrets/config.yaml
+          echo "$CREDENTIALS_JSON_B64" | base64 -d > secrets/credentials.json
+          echo "$TOKEN_PERSONAL_JSON_B64" | base64 -d > secrets/token_personal.json
+          echo "$TOKEN_COLLEGE_JSON_B64" | base64 -d > secrets/token_college.json
+          chmod 600 secrets/*
+
+      - name: Run daily credit card sync
+        run: |
+          if [ -n "${{ github.event.inputs.days }}" ]; then
+            python -m src.main sync --days "${{ github.event.inputs.days }}"
+          else
+            python -m src.main sync
+          fi
+
+      - name: Clean up secrets from runner workspace
+        if: always()
+        run: rm -rf secrets/config.yaml secrets/*.json

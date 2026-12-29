@@ -1,0 +1,2027 @@
+/* CardLens Frontend Application */
+
+const state = {
+  months: 12,
+  overview: null,
+  auditData: null,
+  charts: {},
+  selectedFiles: [],
+  syncPollTimer: null,
+  lastSyncedTxns: 0,
+  aiStatus: null,
+  aiMessages: [],
+  aiBusy: false,
+};
+
+const VIEW_META = {
+  overview: ["Dashboard", "Your complete credit card spending snapshot in plain English"],
+  journey: ["Card Journey", "How your monthly categories, yearly spend, and card wallet evolved over time"],
+  insights: ["Spend Insights", "Card × Category heatmap, ticket-size barbell, and weekly spending rhythm"],
+  transactions: ["Transactions Explorer", "Search, filter, and audit every parsed debit and refund"],
+  points: ["Reward Points Tracker", "Unredeemed points parsed directly from your latest PDF statements"],
+  audit: ["Reward Audit & Dispute Checker", "Verify whether banks credited your full points/cashback and draft claim emails"],
+  credit: ["Credit Score & Bureau Reports", "Track CIBIL, Experian, CRIF High Mark & Equifax scores, hard enquiries, and utilization"],
+  recommender: ["Best Cards For You", "Personalized Indian credit card stack based on your actual MCC spend"],
+  advisor: ["AI Credit Card Advisor", "Ask questions about your anonymized spend, reward leaks & card strategy (Gemini, Ollama, or OpenAI)"],
+  connect: ["Connect & Import", "Connect Gmail via OAuth 2.0 or drag-and-drop password-protected statement PDFs"],
+};
+
+function fmtINR(n) {
+  const num = Number(n || 0);
+  return "₹" + Math.round(num).toLocaleString("en-IN");
+}
+
+function fmtCompactINR(n) {
+  const num = Number(n || 0);
+  if (Math.abs(num) >= 100000) return "₹" + (num / 100000).toFixed(2) + "L";
+  if (Math.abs(num) >= 1000) return "₹" + (num / 1000).toFixed(1) + "k";
+  return "₹" + Math.round(num);
+}
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function showToast(msg, type = "info") {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.className = `toast ${type}`;
+  el.classList.remove("hidden");
+  setTimeout(() => el.classList.add("hidden"), 6000);
+}
+
+function switchView(viewName) {
+  state.currentView = viewName;
+  document.querySelectorAll(".nav-item").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === viewName);
+  });
+  document.querySelectorAll(".view").forEach((v) => {
+    v.classList.toggle("active", v.id === `view-${viewName}`);
+  });
+  const [title, sub] = VIEW_META[viewName] || ["CardLens", ""];
+  document.getElementById("page-title").textContent = title;
+  document.getElementById("page-subtitle").textContent = sub;
+
+  // Only show the "Statements loaded" coverage banner on Dashboard & Connect tabs
+  if (state.overview && state.overview.data_coverage) {
+    renderCoverageBanner(state.overview.data_coverage);
+  }
+
+  if (viewName === "transactions") loadTransactions();
+  if (viewName === "points") loadPoints();
+  if (viewName === "audit") loadAudit();
+  if (viewName === "credit") loadCreditScore();
+  if (viewName === "recommender") loadRecommendations();
+  if (viewName === "advisor") loadAiStatus();
+  if (viewName === "connect") {
+    loadGmailStatus();
+    loadStatementCoverage();
+  }
+}
+
+function destroyChart(key) {
+  if (state.charts[key]) {
+    state.charts[key].destroy();
+    delete state.charts[key];
+  }
+}
+
+async function loadOverview() {
+  const res = await fetch(`/api/overview?months=${state.months}`);
+  const data = await res.json();
+  state.overview = data;
+
+  const emptyEl = document.getElementById("empty-state");
+  if (data.empty) {
+    emptyEl.classList.remove("hidden");
+    return;
+  }
+  emptyEl.classList.add("hidden");
+
+  renderCoverageBanner(data.data_coverage);
+  renderKPIs(data.kpis, data.window_months);
+  renderPlainInsights(data.plain_insights);
+  renderMonthlyChart(data.monthly_trend);
+  renderUpiSplitChart(data.kpis);
+  renderCategoryChart(data.categories);
+  renderCardChart(data.cards);
+  renderTopMerchants(data.top_merchants);
+  renderCategoryStackChart(data.monthly_category_stack);
+  renderYearlyChart(data.yearly_evolution);
+  renderYearlyTable(data.yearly_evolution);
+  renderCardTimeline(data.card_timeline, data.data_coverage);
+  renderHeatmap(data.heatmap);
+  renderBarbellChart(data.barbell);
+  renderDowChart(data.day_of_week);
+  populateTxFilters(data);
+}
+
+function renderPlainInsights(list) {
+  const card = document.getElementById("plain-insights-card");
+  const ul = document.getElementById("plain-insights-list");
+  if (!card || !ul) return;
+  if (!list || !list.length) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  ul.innerHTML = list.map((txt) => `<li>${escapeHtml(txt)}</li>`).join("");
+}
+
+function renderCategoryStackChart(stack) {
+  destroyChart("catStack");
+  const ctx = document.getElementById("chart-cat-stack");
+  if (!ctx || !stack || !stack.months || !stack.months.length) return;
+  const palette = ["#2563eb", "#7c3aed", "#059669", "#f59e0b", "#ec4899", "#94a3b8"];
+  state.charts.catStack = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: stack.months,
+      datasets: stack.series.map((s, idx) => ({
+        label: s.name,
+        data: s.values,
+        backgroundColor: palette[idx % palette.length],
+        borderRadius: 3,
+      })),
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { position: "top" },
+        tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmtINR(c.raw)}` } },
+      },
+      scales: {
+        x: { stacked: true, grid: { display: false } },
+        y: { stacked: true, ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+      },
+    },
+  });
+}
+
+function renderYearlyChart(years) {
+  destroyChart("yearly");
+  const ctx = document.getElementById("chart-yearly");
+  if (!ctx || !years || !years.length) return;
+  state.charts.yearly = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: years.map((y) => y.year),
+      datasets: [
+        {
+          type: "bar",
+          label: "Monthly Avg Spend (₹)",
+          data: years.map((y) => y.monthly_avg),
+          backgroundColor: "#3b82f6",
+          borderRadius: 6,
+          yAxisID: "y",
+        },
+        {
+          type: "line",
+          label: "Active Cards",
+          data: years.map((y) => y.active_cards),
+          borderColor: "#f59e0b",
+          backgroundColor: "#f59e0b",
+          borderWidth: 3,
+          pointRadius: 5,
+          tension: 0.25,
+          yAxisID: "y1",
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { position: "top" },
+        tooltip: {
+          callbacks: {
+            label: (c) =>
+              c.dataset.yAxisID === "y"
+                ? `${c.dataset.label}: ${fmtINR(c.raw)}`
+                : `${c.dataset.label}: ${c.raw} cards`,
+          },
+        },
+      },
+      scales: {
+        y: { position: "left", ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        y1: { position: "right", beginAtZero: true, grid: { drawOnChartArea: false }, ticks: { stepSize: 2 } },
+        x: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+function renderYearlyTable(years) {
+  const tbody = document.getElementById("yearly-table-body");
+  if (!tbody || !years) return;
+  tbody.innerHTML = years
+    .map(
+      (y) => `
+      <tr>
+        <td><strong>${escapeHtml(y.year)}</strong></td>
+        <td class="num">${y.active_months}</td>
+        <td class="num"><span class="badge badge-blue">${y.active_cards} cards</span></td>
+        <td class="num">${fmtINR(y.avg_ticket)}</td>
+        <td class="num">${fmtINR(y.monthly_avg)}</td>
+        <td class="num"><strong>${fmtINR(y.net_spend)}</strong></td>
+      </tr>`
+    )
+    .join("");
+}
+
+function renderCardTimeline(list, cov) {
+  const container = document.getElementById("card-timeline-container");
+  if (!container || !list || !list.length || !cov) return;
+
+  const toIdx = (ym) => {
+    const [y, m] = ym.split("-").map(Number);
+    return y * 12 + (m - 1);
+  };
+  const minIdx = toIdx(cov.earliest_month);
+  const maxIdx = Math.max(toIdx(cov.latest_month), minIdx + 1);
+  const span = maxIdx - minIdx + 1;
+
+  container.innerHTML = list
+    .map((c) => {
+      const startPct = ((toIdx(c.first_month) - minIdx) / span) * 100;
+      const endPct = ((toIdx(c.last_month) - minIdx + 1) / span) * 100;
+      const widthPct = Math.max(endPct - startPct, 4);
+      return `
+      <div class="tl-row">
+        <div class="tl-card-name" title="${escapeHtml(c.card)}">${escapeHtml(c.card)}</div>
+        <div class="tl-track">
+          <div class="tl-bar" style="left:${startPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;" title="${escapeHtml(c.first_month)} → ${escapeHtml(c.last_month)} (${c.active_months} active months)">
+            ${fmtMonth(c.first_month)} – ${fmtMonth(c.last_month)}
+          </div>
+        </div>
+        <div class="tl-meta">
+          <strong>${fmtCompactINR(c.net_spend)}</strong>
+          <span>${c.tx_count} txns</span>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+function fmtMonth(ym) {
+  if (!ym || !/^\d{4}-\d{2}/.test(ym)) return ym || "—";
+  const [y, m] = ym.split("-");
+  const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${names[Number(m) - 1] || m} ${y}`;
+}
+
+function renderCoverageBanner(cov) {
+  const banner = document.getElementById("coverage-banner");
+  const curView = state.currentView || "overview";
+  const showOnThisTab = curView === "overview" || curView === "connect";
+  if (!banner || !showOnThisTab || !cov || !cov.earliest_date || !cov.latest_date) {
+    if (banner) banner.classList.add("hidden");
+    return;
+  }
+  banner.classList.remove("hidden");
+  document.getElementById("coverage-range").textContent =
+    `Statements loaded: ${fmtMonth(cov.earliest_month)} → ${fmtMonth(cov.latest_month)} (${cov.total_months} months)`;
+  document.getElementById("coverage-next").textContent =
+    `Latest transaction: ${cov.latest_date} · Next sync will only fetch missing statements after ${fmtMonth(cov.latest_month)}.`;
+}
+
+function renderKPIs(k, winMonths) {
+  const cards = [
+    {
+      label: `Net Spend (${winMonths}M)`,
+      value: fmtINR(k.ltm_net_spend),
+      sub: `${fmtINR(k.monthly_avg)} / mo avg • ${k.ltm_txns.toLocaleString("en-IN")} txns`,
+    },
+    {
+      label: "All-Time Tracked",
+      value: fmtINR(k.all_time_net),
+      sub: `${k.total_txns.toLocaleString("en-IN")} clean txns across ${k.distinct_cards} cards`,
+    },
+    {
+      label: "True Local UPI QR",
+      value: fmtINR(k.local_upi_qr_spend),
+      sub: `${fmtINR(k.local_upi_qr_monthly)} / mo • ${k.upi_all_tx_pct}% of all txns via UPI`,
+    },
+    {
+      label: "Refunds & Credits",
+      value: fmtINR(k.ltm_refunds),
+      sub: `Gross billed: ${fmtINR(k.ltm_gross_spend)}`,
+    },
+  ];
+  document.getElementById("kpi-grid").innerHTML = cards
+    .map(
+      (c) => `
+      <div class="kpi-card">
+        <div class="kpi-label">${escapeHtml(c.label)}</div>
+        <div class="kpi-value">${escapeHtml(c.value)}</div>
+        <div class="kpi-sub">${escapeHtml(c.sub)}</div>
+      </div>`
+    )
+    .join("");
+}
+
+function renderMonthlyChart(trend) {
+  destroyChart("monthly");
+  const ctx = document.getElementById("chart-monthly");
+  state.charts.monthly = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: trend.map((d) => d.month),
+      datasets: [
+        {
+          label: "Net Spend (₹)",
+          data: trend.map((d) => d.net),
+          backgroundColor: "#2563eb",
+          borderRadius: 6,
+        },
+        {
+          label: "Refunds (₹)",
+          data: trend.map((d) => d.refunds),
+          backgroundColor: "#10b981",
+          borderRadius: 6,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { position: "top" },
+        tooltip: {
+          callbacks: { label: (c) => `${c.dataset.label}: ${fmtINR(c.raw)}` },
+        },
+      },
+      scales: {
+        y: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        x: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+function renderUpiSplitChart(k) {
+  destroyChart("upiSplit");
+  const onlineUpi = Math.max((k.upi_all_spend || 0) - (k.local_upi_qr_spend || 0), 0);
+  const ctx = document.getElementById("chart-upi-split");
+  state.charts.upiSplit = new Chart(ctx, {
+    type: "doughnut",
+    data: {
+      labels: ["Standard Card", "Local UPI QR", "Online UPI"],
+      datasets: [
+        {
+          data: [k.standard_card_spend || 0, k.local_upi_qr_spend || 0, onlineUpi],
+          backgroundColor: ["#2563eb", "#f59e0b", "#8b5cf6"],
+          borderWidth: 2,
+          borderColor: "#fff",
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: "64%",
+      plugins: {
+        legend: { position: "bottom" },
+        tooltip: { callbacks: { label: (c) => `${c.label}: ${fmtINR(c.raw)}` } },
+      },
+    },
+  });
+}
+
+function renderCategoryChart(categories) {
+  destroyChart("categories");
+  const top = categories.filter((c) => c.net > 0).slice(0, 10);
+  const ctx = document.getElementById("chart-categories");
+  state.charts.categories = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: top.map((c) => c.category),
+      datasets: [
+        {
+          label: "Net Spend",
+          data: top.map((c) => c.net),
+          backgroundColor: "#3b82f6",
+          borderRadius: 5,
+        },
+      ],
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (c) => `${fmtINR(c.raw)} (${top[c.dataIndex].count} txns)` } },
+      },
+      scales: {
+        x: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        y: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+function renderCardChart(cards) {
+  destroyChart("cards");
+  const top = cards.filter((c) => c.net > 0).slice(0, 10);
+  const ctx = document.getElementById("chart-cards");
+  state.charts.cards = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: top.map((c) => c.card),
+      datasets: [
+        {
+          label: "Net Spend",
+          data: top.map((c) => c.net),
+          backgroundColor: "#0f172a",
+          borderRadius: 5,
+        },
+      ],
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (c) => `${fmtINR(c.raw)} (${top[c.dataIndex].count} txns)` } },
+      },
+      scales: {
+        x: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        y: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+function renderTopMerchants(list) {
+  document.getElementById("top-merchants-body").innerHTML = list
+    .map(
+      (m, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td><strong>${escapeHtml(m.merchant)}</strong></td>
+        <td><span class="badge badge-slate">${escapeHtml(m.category)}</span></td>
+        <td class="num">${m.count}</td>
+        <td class="num"><strong>${fmtINR(m.net)}</strong></td>
+      </tr>`
+    )
+    .join("");
+}
+
+function renderHeatmap(hm) {
+  const container = document.getElementById("heatmap-container");
+  if (!hm || !hm.categories.length) {
+    container.innerHTML = "<p class='muted'>Not enough data for heatmap.</p>";
+    return;
+  }
+  const flat = hm.values.flat();
+  const maxVal = Math.max(...flat, 1);
+
+  let html = `<table class="heatmap-table"><thead><tr><th>Category \\ Card</th>`;
+  hm.cards.forEach((c) => (html += `<th>${escapeHtml(c)}</th>`));
+  html += `</tr></thead><tbody>`;
+
+  hm.categories.forEach((cat, rIdx) => {
+    html += `<tr><td>${escapeHtml(cat)}</td>`;
+    hm.values[rIdx].forEach((val) => {
+      const ratio = val / maxVal;
+      const alpha = val > 0 ? 0.1 + ratio * 0.78 : 0;
+      const bg = val > 0 ? `rgba(37, 99, 235, ${alpha.toFixed(2)})` : "#f8fafc";
+      const color = ratio > 0.45 ? "#fff" : "#0f172a";
+      html += `<td><div class="hm-cell" style="background:${bg};color:${color};padding:6px 4px;">${val > 0 ? fmtCompactINR(val) : "—"}</div></td>`;
+    });
+    html += `</tr>`;
+  });
+  html += `</tbody></table>`;
+  container.innerHTML = html;
+}
+
+function renderBarbellChart(barbell) {
+  destroyChart("barbell");
+  const ctx = document.getElementById("chart-barbell");
+  state.charts.barbell = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: barbell.map((b) => b.bucket),
+      datasets: [
+        {
+          label: "% of Transactions",
+          data: barbell.map((b) => b.tx_pct),
+          backgroundColor: "#94a3b8",
+          borderRadius: 5,
+        },
+        {
+          label: "% of Total Spend",
+          data: barbell.map((b) => b.spend_pct),
+          backgroundColor: "#2563eb",
+          borderRadius: 5,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { position: "top" } },
+      scales: {
+        y: { ticks: { callback: (v) => v + "%" }, grid: { color: "#f1f5f9" } },
+        x: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+function renderDowChart(dow) {
+  destroyChart("dow");
+  const ctx = document.getElementById("chart-dow");
+  state.charts.dow = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: dow.map((d) => d.day),
+      datasets: [
+        {
+          label: "Debit Spend (₹)",
+          data: dow.map((d) => d.spend),
+          backgroundColor: dow.map((d) => (d.day === "Sat" || d.day === "Sun" ? "#8b5cf6" : "#3b82f6")),
+          borderRadius: 6,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (c) => `${fmtINR(c.raw)} (${dow[c.dataIndex].count} txns)` } },
+      },
+      scales: {
+        y: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        x: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+function populateTxFilters(data) {
+  const mSel = document.getElementById("tx-month");
+  const cSel = document.getElementById("tx-card");
+  const catSel = document.getElementById("tx-category");
+
+  if (mSel.options.length <= 1) {
+    data.available_months.forEach((m) => mSel.add(new Option(m, m)));
+  }
+  if (cSel.options.length <= 1) {
+    data.cards.forEach((c) => cSel.add(new Option(c.card, c.card)));
+  }
+  if (catSel.options.length <= 1) {
+    data.categories.forEach((c) => catSel.add(new Option(c.category, c.category)));
+  }
+}
+
+async function loadTransactions() {
+  const params = new URLSearchParams();
+  const month = document.getElementById("tx-month").value;
+  const card = document.getElementById("tx-card").value;
+  const category = document.getElementById("tx-category").value;
+  const txType = document.getElementById("tx-type").value;
+  const search = document.getElementById("tx-search").value.trim();
+
+  if (month) params.set("month", month);
+  if (card) params.set("card", card);
+  if (category) params.set("category", category);
+  if (txType) params.set("tx_type", txType);
+  if (search) params.set("search", search);
+  params.set("limit", "250");
+
+  const res = await fetch(`/api/transactions?${params.toString()}`);
+  const data = await res.json();
+  document.getElementById("tx-count-label").textContent = `Showing ${data.count} matching transactions (max 250 displayed; use Export CSV for full history)`;
+
+  document.getElementById("tx-body").innerHTML = data.transactions
+    .map(
+      (t) => `
+      <tr>
+        <td>${escapeHtml(t.tx_date)}</td>
+        <td>${escapeHtml(t.bank)}</td>
+        <td><strong>${escapeHtml(t.merchant_clean)}</strong></td>
+        <td><span class="badge badge-slate">${escapeHtml(t.category)}</span></td>
+        <td><span class="badge ${t.tx_type === "CREDIT" ? "badge-green" : "badge-blue"}">${escapeHtml(t.tx_type)}</span></td>
+        <td class="num"><strong>${t.tx_type === "CREDIT" ? "-" : ""}${fmtINR(t.amount)}</strong></td>
+      </tr>`
+    )
+    .join("");
+}
+
+async function loadPoints(forceRefresh = false) {
+  const body = document.getElementById("points-body");
+  body.innerHTML = `<tr><td colspan="6" class="muted">Loading reward points...</td></tr>`;
+  const res = await fetch(forceRefresh ? "/api/points?refresh=true" : "/api/points");
+  const data = await res.json();
+
+  document.getElementById("points-total").textContent = fmtINR(data.total_value_inr || 0);
+  if (!data.cards || !data.cards.length) {
+    body.innerHTML = `<tr><td colspan="6" class="muted">No statement PDFs found in card_statement/ yet.</td></tr>`;
+    return;
+  }
+
+  body.innerHTML = data.cards
+    .map(
+      (c) => `
+      <tr>
+        <td>
+          <strong>${escapeHtml(c.card_name || c.card)}</strong>
+          <div class="muted" style="font-size:11.5px;">${escapeHtml(c.reward_type || "")}${c.expiry ? ` · ${escapeHtml(c.expiry)}` : ""}</div>
+        </td>
+        <td>${escapeHtml(c.statement_month)}</td>
+        <td class="num">
+          <strong>${Number(c.closing ?? c.closing_points ?? 0).toLocaleString("en-IN")}</strong>
+          <button type="button" class="btn-icon-close" style="font-size:12px;margin-left:4px;" title="Update exact balance from bank app" onclick="editPointsBalance('${escapeHtml(c.card_name || c.card)}', ${Number(c.closing ?? 0)})">✏️</button>
+        </td>
+        <td class="num">₹${Number(c.value_per_pt ?? c.point_value_inr ?? 0).toFixed(2)}</td>
+        <td class="num"><strong>${fmtINR(c.est_value_inr)}</strong></td>
+        <td class="muted">${escapeHtml(c.best_action || c.notes || "")}</td>
+      </tr>`
+    )
+    .join("");
+}
+
+async function editPointsBalance(cardName, currentVal) {
+  const raw = window.prompt(`Enter exact closing points for ${cardName} (from your bank app):`, String(currentVal));
+  if (raw === null) return;
+  const num = Number(raw.replace(/,/g, "").trim());
+  if (Number.isNaN(num) || num < 0) {
+    showToast("Please enter a valid non-negative number.", "error");
+    return;
+  }
+  const res = await fetch("/api/points/override", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ card_name: cardName, closing_points: num, note: "Verified from bank app" }),
+  });
+  if (!res.ok) {
+    showToast("Failed to save points balance.", "error");
+    return;
+  }
+  showToast(`Updated ${cardName} balance to ${num.toLocaleString("en-IN")} pts!`, "success");
+  await loadPoints(true);
+}
+
+async function loadAudit(forceRefresh = false) {
+  const body = document.getElementById("audit-body");
+  const rollupBody = document.getElementById("audit-rollup-body");
+  if (!state.auditData || forceRefresh) {
+    body.innerHTML = `<tr><td colspan="8" class="muted">Auditing monthly statements against bank reward policies...</td></tr>`;
+    if (rollupBody) rollupBody.innerHTML = `<tr><td colspan="7" class="muted">Computing multi-month card reconciliations...</td></tr>`;
+    const res = await fetch(forceRefresh ? "/api/reward-audit?months_per_card=5&refresh=true" : "/api/reward-audit?months_per_card=5");
+    state.auditData = await res.json();
+
+    // Populate card filter dropdown
+    const cSel = document.getElementById("audit-card-filter");
+    const uniqueCards = [...new Set((state.auditData.rows || []).map((r) => r.card))].sort();
+    cSel.innerHTML = `<option value="">All Cards</option>` + uniqueCards.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+  }
+
+  const s = state.auditData.summary || {};
+  document.getElementById("audit-kpi-grid").innerHTML = [
+    { label: "Cycles Audited", value: s.audited || 0, sub: `${(state.auditData.card_rollups || []).length} active cards checked` },
+    { label: "Verified OK", value: s.verified || 0, sub: "Matched policy & credit timing" },
+    { label: "Shortfalls / Lag", value: `${s.shortfalls || 0} / ${s.pending_lag || 0}`, sub: "Confirmed shortfalls vs 1–2 mo bonus lag" },
+    { label: "Net Claimable Value", value: fmtINR(s.potential_claim_inr || 0), sub: "Rolling multi-month shortfall total" },
+  ]
+    .map(
+      (k) => `
+      <div class="kpi-card">
+        <div class="kpi-label">${escapeHtml(k.label)}</div>
+        <div class="kpi-value">${escapeHtml(k.value)}</div>
+        <div class="kpi-sub">${escapeHtml(k.sub)}</div>
+      </div>`
+    )
+    .join("");
+
+  if (rollupBody) {
+    const rollups = state.auditData.card_rollups || [];
+    rollupBody.innerHTML = rollups
+      .map((r) => {
+        const badge =
+          r.status === "shortfall"
+            ? `<span class="badge badge-red">⚠️ Net Shortfall</span>`
+            : r.status === "pending_lag"
+            ? `<span class="badge badge-amber">⏳ Pending Lag</span>`
+            : r.status === "bonus"
+            ? `<span class="badge badge-blue">✨ Net Bonus</span>`
+            : `<span class="badge badge-green">✅ Reconciled OK</span>`;
+        const diffColor =
+          r.status === "pending_lag"
+            ? "color:#b45309;"
+            : r.net_diff_inr < -99
+            ? "color:#dc2626;"
+            : r.net_diff_inr > 99
+            ? "color:#059669;"
+            : "";
+        const diffSign = r.net_diff_inr > 0 ? "+" : "";
+        return `
+        <tr>
+          <td>
+            <strong>${escapeHtml(r.card)}</strong>
+            <span class="badge badge-slate" style="margin-left:6px;">${escapeHtml(r.timing_label)}</span>
+            <div class="muted" style="font-size:11.5px;margin-top:2px;">${escapeHtml(r.timing_note)}</div>
+            ${r.variance_note ? `<div style="font-size:11.5px;color:#334155;margin-top:3px;">ℹ️ ${escapeHtml(r.variance_note)}</div>` : ""}
+          </td>
+          <td>${escapeHtml(r.period_label)}<div class="muted" style="font-size:11px;">${r.cycles_audited} cycles</div></td>
+          <td class="num">${fmtINR(r.total_spend_inr)}</td>
+          <td class="num">${Number(r.total_expected_pts).toLocaleString("en-IN")}</td>
+          <td class="num"><strong>${Number(r.total_actual_pts).toLocaleString("en-IN")}</strong></td>
+          <td class="num" style="font-weight:700;${diffColor}">${diffSign}${fmtINR(r.net_diff_inr)}</td>
+          <td>${badge}</td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  renderAuditTable();
+}
+
+function renderAuditTable() {
+  const body = document.getElementById("audit-body");
+  const rows = (state.auditData && state.auditData.rows) || [];
+  const statusF = document.getElementById("audit-status-filter")?.value || "";
+  const cardF = document.getElementById("audit-card-filter")?.value || "";
+
+  const filtered = rows.filter((r) => (!statusF || r.status === statusF) && (!cardF || r.card === cardF));
+  if (!filtered.length) {
+    body.innerHTML = `<tr><td colspan="8" class="muted">No audited statements match the selected filter.</td></tr>`;
+    return;
+  }
+
+  body.innerHTML = filtered
+    .map((r) => {
+      const badge =
+        r.status === "shortfall"
+          ? `<span class="badge badge-red">⚠️ Shortfall</span>`
+          : r.status === "pending_lag"
+          ? `<span class="badge badge-amber">⏳ Pending Lag</span>`
+          : r.status === "bonus"
+          ? `<span class="badge badge-blue">✨ Bonus / Extra</span>`
+          : `<span class="badge badge-green">✅ Verified</span>`;
+      const diffColor = r.diff_inr < -39 ? "color:#dc2626;" : r.diff_inr > 39 ? "color:#059669;" : "";
+      const diffSign = r.diff_inr > 0 ? "+" : "";
+      const globalIdx = rows.indexOf(r);
+      return `
+      <tr>
+        <td>
+          <strong>${escapeHtml(r.card)}</strong>
+          <div class="muted" style="font-size:11.5px;">${escapeHtml(r.policy_summary)}</div>
+          <div class="muted" style="font-size:11px;color:#64748b;">${escapeHtml(r.breakdown)}</div>
+          ${r.variance_note ? `<div style="font-size:11px;color:#475569;margin-top:2px;">ℹ️ ${escapeHtml(r.variance_note)}</div>` : ""}
+        </td>
+        <td>
+          <strong>${escapeHtml(r.spend_month)}</strong> → ${escapeHtml(r.statement_month)}
+          <div class="muted" style="font-size:11px;">${escapeHtml(r.timing_label)}</div>
+        </td>
+        <td class="num">${fmtINR(r.spend_inr)}</td>
+        <td class="num">
+          <button type="button" class="btn btn-outline btn-sm" onclick="openBreakdownModal(${globalIdx})" title="Click to inspect transaction-by-transaction reward calculation">
+            🔍 ${Number(r.expected_pts).toLocaleString("en-IN")}
+          </button>
+        </td>
+        <td class="num"><strong>${Number(r.actual_pts).toLocaleString("en-IN")}</strong></td>
+        <td class="num" style="font-weight:700;${diffColor}">${diffSign}${fmtINR(r.diff_inr)}</td>
+        <td>${badge}</td>
+        <td>
+          <button type="button" class="btn btn-outline btn-sm" onclick="openDisputeModal(${globalIdx})">
+            ✉️ Draft Dispute
+          </button>
+        </td>
+      </tr>`;
+    })
+    .join("");
+}
+
+function openBreakdownModal(rowIndex) {
+  const r = state.auditData?.rows?.[rowIndex];
+  if (!r) return;
+  document.getElementById("bd-modal-title").textContent = `Expected Reward Math — ${r.card} (${r.spend_month} → ${r.statement_month})`;
+  document.getElementById("bd-modal-policy").textContent = r.policy_summary;
+  const pdfLink = document.getElementById("bd-modal-pdf-link");
+  if (pdfLink) {
+    if (r.folder && r.pdf_filename) {
+      pdfLink.href = `/api/statements/${encodeURIComponent(r.folder)}/${encodeURIComponent(r.pdf_filename)}`;
+      pdfLink.classList.remove("hidden");
+    } else {
+      pdfLink.classList.add("hidden");
+    }
+  }
+  document.getElementById("bd-modal-summary").innerHTML =
+    `<strong>Summary:</strong> ${escapeHtml(r.breakdown)} &nbsp;|&nbsp; ` +
+    `<strong>Expected:</strong> ${Number(r.expected_pts).toLocaleString("en-IN")} &nbsp;|&nbsp; ` +
+    `<strong>Bank Credited:</strong> ${Number(r.actual_pts).toLocaleString("en-IN")} &nbsp;|&nbsp; ` +
+    `<strong>Diff:</strong> ${r.diff_inr > 0 ? "+" : ""}${fmtINR(r.diff_inr)}`;
+
+  const list = r.tx_breakdown || [];
+  const tbody = document.getElementById("bd-modal-body");
+  if (!list.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="muted">No debit transactions recorded for ${escapeHtml(r.spend_month)}.</td></tr>`;
+  } else {
+    tbody.innerHTML = list
+      .map((t) => {
+        const isZero = Number(t.expected) === 0;
+        const badgeCls = isZero ? "badge-red" : "badge-green";
+        return `
+        <tr style="${isZero ? "opacity:0.75;" : ""}">
+          <td>${escapeHtml(t.date)}</td>
+          <td>
+            <strong>${escapeHtml(t.merchant)}</strong>
+            ${t.note ? `<div class="muted" style="font-size:11px;">${escapeHtml(t.note)}</div>` : ""}
+          </td>
+          <td><span class="badge badge-slate">${escapeHtml(t.category)}</span></td>
+          <td class="num">${fmtINR(t.amount)}</td>
+          <td><span class="badge ${badgeCls}">${escapeHtml(t.tier)} (${escapeHtml(t.rate)})</span></td>
+          <td class="num"><strong>${Number(t.expected).toFixed(1)}</strong></td>
+        </tr>`;
+      })
+      .join("");
+  }
+  document.getElementById("breakdown-modal").classList.remove("hidden");
+}
+
+function openDisputeModal(rowIndex) {
+  const r = state.auditData?.rows?.[rowIndex];
+  if (!r) return;
+  document.getElementById("modal-title").textContent = `Dispute Email — ${r.card} (${r.spend_month} → ${r.statement_month})`;
+  document.getElementById("modal-to").textContent = `To: ${r.support_email}`;
+  document.getElementById("modal-subject").value = r.dispute_subject;
+  document.getElementById("modal-body").value = r.dispute_body;
+  document.getElementById("btn-mailto-dispute").href =
+    `mailto:${encodeURIComponent(r.support_email)}?subject=${encodeURIComponent(r.dispute_subject)}&body=${encodeURIComponent(r.dispute_body)}`;
+  document.getElementById("dispute-modal").classList.remove("hidden");
+}
+
+async function loadCreditScore() {
+  const res = await fetch("/api/credit-score");
+  const data = await res.json();
+
+  // 4-Bureau Score Cards
+  document.getElementById("bureau-cards-grid").innerHTML = (data.bureau_cards || [])
+    .map((b) => {
+      const scoreText = b.score ? b.score : "—";
+      const sub = b.report_date
+        ? `As of ${b.report_date} · <span class="badge badge-${b.color}">${escapeHtml(b.band)}</span>`
+        : `<span class="badge badge-slate">Upload PDF or Log Score</span>`;
+      return `
+      <div class="kpi-card">
+        <div class="kpi-label">${escapeHtml(b.bureau)}</div>
+        <div class="kpi-value">${scoreText}</div>
+        <div class="kpi-sub">${sub}</div>
+      </div>`;
+    })
+    .join("");
+
+  // Health & Application Readiness Banner
+  const hBanner = document.getElementById("credit-health-banner");
+  const h = data.health || {};
+  if (data.has_data) {
+    hBanner.classList.remove("hidden");
+    document.getElementById("credit-health-title").innerHTML =
+      `Application Readiness: <span class="badge badge-${h.apply_color}">${escapeHtml(h.apply_label)}</span>`;
+    const parts = [
+      h.apply_advice,
+      h.utilization_pct ? `Utilization: ${h.utilization_pct}%` : null,
+      h.total_limit ? `Bureau Limit: ${fmtINR(h.total_limit)}` : null,
+      h.oldest_account_date ? `Oldest Account: ${h.oldest_account_date} (Never close!)` : null,
+      `Late Payments: ${h.late_payments || 0}`,
+    ].filter(Boolean);
+    document.getElementById("credit-health-details").textContent = parts.join(" · ");
+  } else {
+    hBanner.classList.add("hidden");
+  }
+
+  // Auto-open import drawer only when no reports exist yet
+  const drawer = document.getElementById("bureau-import-drawer");
+  if (drawer) drawer.open = !data.has_data;
+
+  // 5-Factor Credit Score Pillars
+  const pBody = document.getElementById("bureau-pillars-body");
+  if (pBody) {
+    pBody.innerHTML = (data.pillars || [])
+      .map(
+        (p) => `
+      <tr>
+        <td><strong>${escapeHtml(p.name)}</strong></td>
+        <td><span class="badge badge-slate">${escapeHtml(p.weight)}</span></td>
+        <td><strong>${escapeHtml(p.value)}</strong></td>
+        <td><span class="badge badge-${p.color}">${escapeHtml(p.status)}</span></td>
+        <td class="muted">${escapeHtml(p.tip)}</td>
+      </tr>`
+      )
+      .join("");
+  }
+
+  // Trend Chart + Hard Enquiries Velocity Chart
+  renderCreditTrendChart(data.trend || []);
+  renderEnquiriesVelChart(data.enquiries_by_month || []);
+
+  // Reports table
+  const repBody = document.getElementById("bureau-reports-body");
+  if (!data.reports || !data.reports.length) {
+    repBody.innerHTML = `<tr><td colspan="7" class="muted">No credit bureau reports imported yet. Expand the import drawer below to upload PDFs or fetch from Gmail.</td></tr>`;
+  } else {
+    repBody.innerHTML = data.reports
+      .map(
+        (r) => {
+          const lateBadge =
+            (r.late_payments || 0) > 0
+              ? `<span class="badge badge-red">${r.late_payments} Late</span>`
+              : `<span class="badge badge-green">0</span>`;
+          const pdfCell = r.stored_pdf
+            ? `<a href="/api/bureau-pdfs/${encodeURIComponent(r.stored_pdf)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">📄 PDF</a>`
+            : `<span class="badge badge-slate">${escapeHtml(r.source)}</span>`;
+          return `
+      <tr>
+        <td><strong>${escapeHtml(r.bureau)}</strong></td>
+        <td>${escapeHtml(r.report_date)}</td>
+        <td class="num"><strong>${r.score}</strong></td>
+        <td class="num">${r.active_accounts || "—"}</td>
+        <td class="num">${r.enquiries_6m ?? 0}</td>
+        <td class="num">${lateBadge}</td>
+        <td>${pdfCell}</td>
+      </tr>`;
+        }
+      )
+      .join("");
+  }
+
+  // Enquiries table
+  const enqBody = document.getElementById("bureau-enquiries-body");
+  if (!data.enquiries || !data.enquiries.length) {
+    enqBody.innerHTML = `<tr><td colspan="4" class="muted">No individual hard enquiries parsed yet. Upload a full bureau PDF to track exact bank enquiry dates.</td></tr>`;
+  } else {
+    enqBody.innerHTML = data.enquiries
+      .map(
+        (e) => `
+      <tr>
+        <td>${escapeHtml(e.enquiry_date)}</td>
+        <td><strong>${escapeHtml(e.institution)}</strong></td>
+        <td>${escapeHtml(e.purpose)}</td>
+        <td><span class="badge badge-blue">${escapeHtml(e.bureau)}</span></td>
+      </tr>`
+      )
+      .join("");
+  }
+}
+
+function renderCreditTrendChart(trend) {
+  destroyChart("creditTrend");
+  const ctx = document.getElementById("chart-credit-trend");
+  if (!ctx) return;
+
+  const dates = [...new Set(trend.map((t) => t.report_date))].sort();
+  const bureaus = ["CIBIL", "Experian", "CRIF High Mark", "Equifax"];
+  const colors = { CIBIL: "#2563eb", Experian: "#7c3aed", "CRIF High Mark": "#059669", Equifax: "#f59e0b" };
+
+  const datasets = bureaus
+    .map((b) => {
+      const byDate = {};
+      trend.filter((t) => t.bureau === b).forEach((t) => (byDate[t.report_date] = t.score));
+      const vals = dates.map((d) => byDate[d] ?? null);
+      if (vals.every((v) => v === null)) return null;
+      return {
+        label: b,
+        data: vals,
+        borderColor: colors[b],
+        backgroundColor: colors[b],
+        borderWidth: 2.5,
+        pointRadius: 4,
+        spanGaps: true,
+        tension: 0.25,
+      };
+    })
+    .filter(Boolean);
+
+  state.charts.creditTrend = new Chart(ctx, {
+    type: "line",
+    data: { labels: dates.length ? dates : ["No reports yet"], datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { position: "top" } },
+      scales: {
+        y: { min: 600, max: 900, grid: { color: "#f1f5f9" } },
+        x: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+function renderEnquiriesVelChart(list) {
+  destroyChart("enquiriesVel");
+  const ctx = document.getElementById("chart-enquiries-vel");
+  if (!ctx) return;
+  state.charts.enquiriesVel = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: list.length ? list.map((d) => d.month) : ["No enquiries"],
+      datasets: [
+        {
+          label: "Hard Enquiries",
+          data: list.length ? list.map((d) => d.count) : [0],
+          backgroundColor: list.map((d) => (d.count >= 2 ? "#f59e0b" : "#3b82f6")),
+          borderRadius: 6,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        y: { beginAtZero: true, ticks: { stepSize: 1 }, grid: { color: "#f1f5f9" } },
+        x: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+function initBureauForms() {
+  const dropzone = document.getElementById("bureau-dropzone");
+  const input = document.getElementById("bureau-pdf-files");
+  const label = document.getElementById("bureau-selected-files");
+  let bureauFiles = [];
+
+  if (dropzone && input) {
+    const setFiles = (fl) => {
+      bureauFiles = Array.from(fl).filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+      label.textContent = bureauFiles.length
+        ? `${bureauFiles.length} PDF(s): ${bureauFiles.map((f) => f.name).join(", ")}`
+        : "";
+    };
+    dropzone.addEventListener("click", () => input.click());
+    input.addEventListener("change", () => setFiles(input.files));
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      setFiles(e.dataTransfer.files);
+    });
+  }
+
+  document.getElementById("bureau-upload-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!bureauFiles.length) {
+      showToast("Please select a CIBIL / Experian / CRIF / Equifax PDF first.", "error");
+      return;
+    }
+    const btn = document.getElementById("btn-bureau-upload");
+    btn.disabled = true;
+    btn.textContent = "Decrypting & Parsing...";
+    const fd = new FormData();
+    bureauFiles.forEach((f) => fd.append("files", f));
+    fd.append("first_name", document.getElementById("b-name").value);
+    fd.append("dob", document.getElementById("b-dob").value);
+    fd.append("pan", document.getElementById("b-pan").value);
+    fd.append("custom_password", document.getElementById("b-pwd").value);
+
+    try {
+      const res = await fetch("/api/credit-score/upload", { method: "POST", body: fd });
+      const data = await res.json();
+      const box = document.getElementById("bureau-upload-results");
+      box.classList.remove("hidden");
+      box.innerHTML =
+        `<strong>Parsed ${data.parsed_count} bureau report(s):</strong><ul style="margin-top:6px;padding-left:18px;">` +
+        data.files
+          .map((f) =>
+            f.status === "parsed"
+              ? `<li>✅ <strong>${escapeHtml(f.file)}</strong> — ${escapeHtml(f.bureau)} Score: <strong>${f.score}</strong> (${escapeHtml(f.report_date)})</li>`
+              : `<li>❌ <strong>${escapeHtml(f.file)}</strong> — ${escapeHtml(f.error)}</li>`
+          )
+          .join("") +
+        `</ul>`;
+      showToast(`Imported ${data.parsed_count} credit bureau report(s)!`, "success");
+      await loadCreditScore();
+    } catch (err) {
+      showToast("Bureau upload failed: " + err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Parse & Save Bureau PDFs";
+    }
+  });
+
+  document.getElementById("btn-bureau-gmail")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-bureau-gmail");
+    btn.disabled = true;
+    btn.textContent = "Scanning Gmail...";
+    try {
+      const res = await fetch("/api/credit-score/sync-gmail", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          first_name: document.getElementById("b-name").value,
+          dob: document.getElementById("b-dob").value,
+          pan: document.getElementById("b-pan").value,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        showToast(err.detail || "Unable to fetch bureau reports from Gmail.", "error");
+        return;
+      }
+      const data = await res.json();
+      showToast(`Scanned ${data.emails_found} bureau emails: ${data.reports_parsed} reports parsed (${data.pdfs_locked} locked).`, "success");
+      await loadCreditScore();
+    } catch (err) {
+      showToast("Gmail bureau scan failed: " + err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "📧 Fetch Bureau Reports from Gmail";
+    }
+  });
+
+  document.getElementById("bureau-manual-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      bureau: document.getElementById("bm-bureau").value,
+      score: Number(document.getElementById("bm-score").value),
+      report_date: document.getElementById("bm-date").value,
+      enquiries_6m: Number(document.getElementById("bm-enq").value || 0),
+      utilization_pct: Number(document.getElementById("bm-util").value || 0),
+      late_payments: Number(document.getElementById("bm-late").value || 0),
+    };
+    const res = await fetch("/api/credit-score/manual", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      showToast(err.detail || "Could not save score.", "error");
+      return;
+    }
+    showToast(`Saved ${payload.bureau} score (${payload.score})!`, "success");
+    document.getElementById("bm-score").value = "";
+    await loadCreditScore();
+  });
+}
+
+async function loadRecommendations() {
+  const payload = {
+    monthly_salary: Number(document.getElementById("rec-salary").value || 180000),
+    itr_lakhs: Number(document.getElementById("rec-itr").value || 50),
+    preference: document.getElementById("rec-pref").value,
+    months: state.months,
+  };
+  const res = await fetch("/api/recommendations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  const grid = document.getElementById("rec-cards-grid");
+
+  if (data.error) {
+    grid.innerHTML = `<div class="card"><p class="muted">${escapeHtml(data.error)}</p></div>`;
+    return;
+  }
+
+  renderRecRoiChart(data.recommendations);
+
+  grid.innerHTML = data.recommendations
+    .map((r) => {
+      const eligBadge =
+        r.eligibility === "Eligible Today"
+          ? "badge-green"
+          : r.eligibility.includes("Spend")
+          ? "badge-amber"
+          : "badge-slate";
+      return `
+      <div class="rec-card">
+        <div class="rec-card-top">
+          <div>
+            <div class="rec-card-title">${escapeHtml(r.card)}</div>
+            <div class="rec-card-role">${escapeHtml(r.role)}</div>
+          </div>
+          <div class="rec-roi">+${fmtINR(r.est_annual_value)}/yr</div>
+        </div>
+        <div class="rec-meta">
+          <span class="badge ${eligBadge}">${escapeHtml(r.eligibility)}</span>
+          <span class="badge badge-blue">${escapeHtml(r.annual_fee)}</span>
+        </div>
+        <div class="rec-why">${escapeHtml(r.why)}</div>
+        <div class="rec-redeem"><strong>Best Redemption:</strong> ${escapeHtml(r.best_redemption)}</div>
+      </div>`;
+    })
+    .join("");
+
+  document.getElementById("routing-body").innerHTML = data.routing_playbook
+    .map(
+      (row) => `
+      <tr>
+        <td><strong>${escapeHtml(row.category)}</strong></td>
+        <td>${escapeHtml(row.card)}</td>
+        <td><span class="badge badge-green">${escapeHtml(row.rate)}</span></td>
+      </tr>`
+    )
+    .join("");
+}
+
+function renderRecRoiChart(recs) {
+  destroyChart("recRoi");
+  const ctx = document.getElementById("chart-rec-roi");
+  if (!ctx || !recs || !recs.length) return;
+  const sorted = [...recs].sort((a, b) => b.est_annual_value - a.est_annual_value);
+  state.charts.recRoi = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: sorted.map((r) => r.card),
+      datasets: [
+        {
+          label: "Est. Net Annual Value (₹)",
+          data: sorted.map((r) => r.est_annual_value),
+          backgroundColor: sorted.map((r) =>
+            r.eligibility === "Eligible Today"
+              ? "#059669"
+              : r.eligibility.includes("Spend")
+              ? "#d97706"
+              : "#64748b"
+          ),
+          borderRadius: 6,
+        },
+      ],
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: (c) => `${fmtINR(c.raw)}/yr (${sorted[c.dataIndex].eligibility})`,
+          },
+        },
+      },
+      scales: {
+        x: { ticks: { callback: (v) => fmtCompactINR(v) }, grid: { color: "#f1f5f9" } },
+        y: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+async function loadStatementCoverage() {
+  const tbody = document.getElementById("stmt-cov-body");
+  const summaryEl = document.getElementById("stmt-cov-summary");
+  if (!tbody) return;
+  tbody.innerHTML = `<tr><td colspan="5" class="muted">Checking archived statements for missing months...</td></tr>`;
+  const res = await fetch("/api/statement-coverage");
+  const data = await res.json();
+
+  if (summaryEl) {
+    summaryEl.textContent =
+      data.total_missing_months === 0
+        ? `All ${data.total_cards} cards have 100% continuous monthly statement coverage!`
+        : `${data.cards_with_gaps} of ${data.total_cards} cards have ${data.total_missing_months} missing month(s) (could be zero-spend months where banks skip generating a statement, or missed PDFs you can upload above).`;
+  }
+
+  if (!data.cards || !data.cards.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="muted">No archived statements found in card_statement/ yet.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = data.cards
+    .map((c) => {
+      const missingPills = c.missing_months
+        .map(
+          (m) =>
+            `<button type="button" class="badge badge-amber" style="margin:2px;border:none;cursor:pointer;" ` +
+            `title="Click to mark ${escapeHtml(m)} as verified ₹0 spend" ` +
+            `onclick="verifyMissingMonths('${escapeHtml(c.folder)}', ['${escapeHtml(m)}'], false)">${escapeHtml(m)} ✓</button>`
+        )
+        .join(" ");
+      const verifiedPills = (c.verified_zero_months || [])
+        .map(
+          (m) =>
+            `<span class="badge badge-slate" style="margin:2px;">✓ ${escapeHtml(m)} (₹0)</span>`
+        )
+        .join(" ");
+      const missingHtml = c.complete
+        ? `<span class="badge badge-green">✅ Complete</span> ${verifiedPills}`
+        : `${missingPills} ${verifiedPills}`;
+      const monthsJson = escapeHtml(JSON.stringify(c.missing_months));
+      const actionHtml = c.complete
+        ? `<span class="muted">Verified</span>`
+        : `<div style="display:flex;gap:6px;flex-wrap:wrap;">` +
+          `<button type="button" class="btn btn-outline btn-sm" onclick="verifyMissingMonths('${escapeHtml(c.folder)}', ${monthsJson}, false, '${escapeHtml(c.card)}', true)">✓ Mark All ₹0</button>` +
+          `<button type="button" class="btn btn-outline btn-sm" onclick="prepareManualUpload('${escapeHtml(c.bank_hint)}')">⬆ Upload PDF</button>` +
+          `</div>`;
+      return `
+      <tr>
+        <td><strong>${escapeHtml(c.card)}</strong></td>
+        <td>${fmtMonth(c.first_month)} → ${fmtMonth(c.last_month)}</td>
+        <td class="num">${c.present_count} / ${c.expected_count}</td>
+        <td>${missingHtml}</td>
+        <td>${actionHtml}</td>
+      </tr>`;
+    })
+    .join("");
+}
+
+async function verifyMissingMonths(folder, months, undo = false, cardLabel = "", askConfirm = false) {
+  if (askConfirm) {
+    const ok = window.confirm(
+      `Confirm marking all ${months.length} missing month(s) (${months.join(", ")}) for ${cardLabel || folder} as verified ₹0 spend?\n\nOnce confirmed, this cannot be undone.`
+    );
+    if (!ok) return;
+  }
+  const res = await fetch("/api/statement-coverage/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ folder, months, undo }),
+  });
+  if (!res.ok) {
+    showToast("Could not update verification status.", "error");
+    return;
+  }
+  showToast(
+    undo ? `Restored ${months.join(", ")} to missing list.` : `Marked ${months.join(", ")} as verified ₹0 spend!`,
+    "success"
+  );
+  await loadStatementCoverage();
+}
+
+function prepareManualUpload(bankHint) {
+  const sel = document.getElementById("up-bank");
+  if (sel && [...sel.options].some((o) => o.value === bankHint)) {
+    sel.value = bankHint;
+  }
+  document.getElementById("dropzone")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  showToast(`Ready to upload missing ${bankHint.toUpperCase()} PDF statement — drop or browse files above!`, "info");
+}
+
+async function loadGmailStatus() {
+  const box = document.getElementById("gmail-status-box");
+  const btn = document.getElementById("btn-gmail-connect");
+  const res = await fetch("/api/gmail/status");
+  const data = await res.json();
+
+  const accountsHtml = data.synced_accounts.length
+    ? data.synced_accounts.map((a) => `<span class="badge badge-green" style="margin:2px;">✓ ${escapeHtml(a)}</span>`).join(" ")
+    : `<span class="muted">No accounts synced yet</span>`;
+
+  const connectedBadge = data.oauth_configured
+    ? `<span class="badge badge-green">OAuth Configured (Ready)</span>`
+    : data.plugin_connected
+    ? `<span class="badge badge-green">Connected via Local Gmail Plugin (Ready)</span>`
+    : `<span class="badge badge-amber">Needs secrets/credentials.json</span>`;
+
+  box.innerHTML = `
+    <div style="margin-bottom:8px;">
+      <strong>Gmail Integration:</strong> ${connectedBadge}
+    </div>
+    <div><strong>Connected Accounts:</strong><div style="margin-top:6px;">${accountsHtml}</div></div>
+  `;
+
+  if (!data.oauth_configured) {
+    btn.onclick = (e) => {
+      e.preventDefault();
+      const det = document.getElementById("oauth-setup-details");
+      if (det) det.open = true;
+      showToast("Paste your Google Client ID & Secret (or upload credentials.json) below to enable OAuth sign-in.", "info");
+    };
+  } else {
+    btn.classList.add("btn-primary");
+    btn.classList.remove("btn-outline");
+    btn.onclick = null;
+  }
+}
+
+function initUploadForm() {
+  const dropzone = document.getElementById("dropzone");
+  const input = document.getElementById("pdf-files");
+  const fileLabel = document.getElementById("selected-files");
+
+  const updateFiles = (fileList) => {
+    state.selectedFiles = Array.from(fileList).filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+    fileLabel.textContent = state.selectedFiles.length
+      ? `${state.selectedFiles.length} PDF(s) selected: ${state.selectedFiles.map((f) => f.name).join(", ")}`
+      : "";
+  };
+
+  dropzone.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => updateFiles(input.files));
+
+  dropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropzone.classList.add("dragover");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("dragover");
+    updateFiles(e.dataTransfer.files);
+  });
+
+  document.getElementById("upload-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.selectedFiles.length) {
+      showToast("Please select at least one PDF statement first.", "error");
+      return;
+    }
+
+    const btn = document.getElementById("btn-upload-submit");
+    btn.disabled = true;
+    btn.textContent = "Decrypting & Parsing...";
+
+    const fd = new FormData();
+    state.selectedFiles.forEach((f) => fd.append("files", f));
+    fd.append("bank_hint", document.getElementById("up-bank").value);
+    fd.append("custom_password", document.getElementById("up-pwd").value);
+    fd.append("first_name", document.getElementById("up-name").value);
+    fd.append("dob", document.getElementById("up-dob").value);
+    fd.append("card_last4", document.getElementById("up-last4").value);
+
+    try {
+      const res = await fetch("/api/upload-pdfs", { method: "POST", body: fd });
+      const data = await res.json();
+      const box = document.getElementById("upload-results");
+      box.classList.remove("hidden");
+      box.innerHTML =
+        `<strong>Imported ${data.total_inserted} new transactions:</strong><ul style="margin-top:6px;padding-left:18px;">` +
+        data.files
+          .map((f) => {
+            if (f.status === "locked") {
+              return `<li>❌ <strong>${escapeHtml(f.file)}</strong> — ${escapeHtml(f.error)}</li>`;
+            }
+            return `<li>✅ <strong>${escapeHtml(f.file)}</strong> (${escapeHtml(f.bank)}) — ${f.found} found, ${f.inserted} new</li>`;
+          })
+          .join("") +
+        `</ul>`;
+
+      showToast(`Done! Imported ${data.total_inserted} new transactions.`, "success");
+      await loadOverview();
+    } catch (err) {
+      showToast("Upload failed: " + err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Decrypt, Parse & Import PDFs";
+    }
+  });
+}
+
+// Bootstrap
+document.addEventListener("DOMContentLoaded", () => {
+  // Dismissible beginner Quick Guide
+  const guideEl = document.getElementById("quick-guide");
+  if (guideEl && localStorage.getItem("cardlens_guide_dismissed") === "1") {
+    guideEl.classList.add("hidden");
+  }
+  document.getElementById("btn-dismiss-guide")?.addEventListener("click", () => {
+    guideEl?.classList.add("hidden");
+    localStorage.setItem("cardlens_guide_dismissed", "1");
+  });
+
+  // Navigation
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+  document.getElementById("btn-quick-import").addEventListener("click", () => switchView("connect"));
+
+  // Window picker
+  document.querySelectorAll("#window-picker .pill").forEach((p) => {
+    p.addEventListener("click", async () => {
+      document.querySelectorAll("#window-picker .pill").forEach((x) => x.classList.remove("active"));
+      p.classList.add("active");
+      state.months = Number(p.dataset.months);
+      await loadOverview();
+      if (document.getElementById("view-recommender").classList.contains("active")) {
+        await loadRecommendations();
+      }
+    });
+  });
+
+  // Filters & forms
+  document.getElementById("tx-apply").addEventListener("click", loadTransactions);
+  document.getElementById("tx-search").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") loadTransactions();
+  });
+  document.getElementById("btn-refresh-points").addEventListener("click", () => loadPoints(true));
+  document.getElementById("audit-status-filter")?.addEventListener("change", renderAuditTable);
+  document.getElementById("audit-card-filter")?.addEventListener("change", renderAuditTable);
+  document.getElementById("btn-refresh-audit")?.addEventListener("click", () => loadAudit(true));
+  document.getElementById("btn-close-modal")?.addEventListener("click", () => {
+    document.getElementById("dispute-modal")?.classList.add("hidden");
+  });
+  document.getElementById("dispute-modal")?.addEventListener("click", (e) => {
+    if (e.target.id === "dispute-modal") e.target.classList.add("hidden");
+  });
+  document.getElementById("btn-close-bd-modal")?.addEventListener("click", () => {
+    document.getElementById("breakdown-modal")?.classList.add("hidden");
+  });
+  document.getElementById("breakdown-modal")?.addEventListener("click", (e) => {
+    if (e.target.id === "breakdown-modal") e.target.classList.add("hidden");
+  });
+  document.getElementById("btn-copy-dispute")?.addEventListener("click", async () => {
+    const subj = document.getElementById("modal-subject").value;
+    const body = document.getElementById("modal-body").value;
+    await navigator.clipboard.writeText(`Subject: ${subj}\n\n${body}`);
+    showToast("Dispute email copied to clipboard!", "success");
+  });
+  document.getElementById("rec-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    loadRecommendations();
+  });
+
+  initUploadForm();
+  initBureauForms();
+
+  // Check OAuth callback query param
+  const urlParams = new URLSearchParams(window.location.search);
+  if (urlParams.get("connected")) {
+    showToast(`Gmail connected: ${urlParams.get("connected")} — fetching statements in the background...`, "success");
+    window.history.replaceState({}, "", "/");
+  }
+
+  // Wire up Gmail Connect button with selected journey_start month
+  const connectBtn = document.getElementById("btn-gmail-connect");
+  const journeyInput = document.getElementById("journey-start");
+  if (connectBtn && journeyInput) {
+    const updateConnectHref = () => {
+      const val = journeyInput.value ? `?journey_start=${encodeURIComponent(journeyInput.value)}` : "";
+      connectBtn.href = `/api/gmail/connect${val}`;
+    };
+    journeyInput.addEventListener("change", updateConnectHref);
+    updateConnectHref();
+  }
+
+  // Wire up manual incremental sync buttons (both top coverage banner + Connect tab)
+  const triggerIncrementalSync = async () => {
+    try {
+      const res = await fetch("/api/gmail/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          journey_start: document.getElementById("journey-start")?.value || "",
+          first_name: document.getElementById("up-name")?.value || "",
+          dob: document.getElementById("up-dob")?.value || "",
+          card_last4: document.getElementById("up-last4")?.value || "",
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        showToast(err.detail || "Connect Gmail first in the 'Gmail & PDF Import' tab to check for new statements.", "error");
+        return;
+      }
+      showToast("Checking Gmail for missing/new statements...", "info");
+      startSyncPolling();
+    } catch (err) {
+      showToast("Sync request failed: " + err.message, "error");
+    }
+  };
+
+  document.getElementById("btn-gmail-sync")?.addEventListener("click", triggerIncrementalSync);
+  document.getElementById("btn-check-new")?.addEventListener("click", triggerIncrementalSync);
+
+  // In-browser OAuth credentials setup (no manual file dropping needed!)
+  document.getElementById("btn-save-oauth")?.addEventListener("click", async () => {
+    const cid = document.getElementById("oauth-cid")?.value.trim();
+    const csec = document.getElementById("oauth-csec")?.value.trim();
+    if (!cid || !csec) {
+      showToast("Enter both Google Client ID and Client Secret.", "error");
+      return;
+    }
+    const res = await fetch("/api/gmail/setup-oauth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: cid, client_secret: csec }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      showToast(err.detail || "Failed to save OAuth config.", "error");
+      return;
+    }
+    showToast("Saved OAuth credentials! Click 'Connect Another Gmail (OAuth)' to sign in.", "success");
+    await loadGmailStatus();
+  });
+
+  document.getElementById("oauth-json-file")?.addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const fd = new FormData();
+    fd.append("file", f);
+    const res = await fetch("/api/gmail/upload-credentials", { method: "POST", body: fd });
+    if (!res.ok) {
+      const err = await res.json();
+      showToast(err.detail || "Invalid credentials.json file.", "error");
+      return;
+    }
+    showToast("Uploaded credentials.json! 1-click Gmail OAuth is now ready.", "success");
+    await loadGmailStatus();
+  });
+
+  initAiAdvisor();
+  initDemoMode();
+  loadOverview();
+  pollSyncStatusOnce();
+});
+
+async function pollSyncStatusOnce() {
+  try {
+    const res = await fetch("/api/sync/status");
+    const st = await res.json();
+    renderSyncBanner(st);
+    if (st.running && !state.syncPollTimer) {
+      startSyncPolling();
+    }
+  } catch (_) {}
+}
+
+function startSyncPolling() {
+  if (state.syncPollTimer) return;
+  state.syncPollTimer = setInterval(async () => {
+    try {
+      const res = await fetch("/api/sync/status");
+      const st = await res.json();
+      renderSyncBanner(st);
+
+      // Live-refresh dashboard as new transactions stream in
+      if (st.txns_inserted > state.lastSyncedTxns) {
+        state.lastSyncedTxns = st.txns_inserted;
+        await loadOverview();
+      }
+
+      if (!st.running) {
+        clearInterval(state.syncPollTimer);
+        state.syncPollTimer = null;
+        await loadOverview();
+        if (st.stage === "done") {
+          showToast(st.message, "success");
+        } else if (st.stage === "error") {
+          showToast(st.message, "error");
+        }
+      }
+    } catch (_) {}
+  }, 2000);
+}
+
+function renderSyncBanner(st) {
+  const banner = document.getElementById("sync-banner");
+  if (!banner) return;
+  if (!st || !st.running) {
+    banner.classList.add("hidden");
+    return;
+  }
+  banner.classList.remove("hidden");
+  document.getElementById("sync-title").textContent =
+    `Still fetching statements from ${st.account || "Gmail"}...`;
+  document.getElementById("sync-detail").textContent =
+    st.message || "Scanning inbox and parsing statement PDFs...";
+
+  const total = Math.max(st.emails_total || 0, 1);
+  const pct = st.emails_total > 0 ? Math.min(100, Math.round((st.emails_scanned / total) * 100)) : 15;
+  document.getElementById("sync-progress-fill").style.width = `${pct}%`;
+  document.getElementById("sync-stats").textContent =
+    st.emails_total > 0
+      ? `${st.emails_scanned} / ${st.emails_total} emails · ${st.txns_inserted} new txns`
+      : "Searching Gmail...";
+}
+
+/* ============================================================================
+ * Built-in AI Credit Card Advisor (Gemini / Ollama / OpenAI-Compatible)
+ * ============================================================================ */
+
+function renderSafeMarkdown(md) {
+  const raw = String(md || "");
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  let inUl = false;
+  let inOl = false;
+  let tableBuf = [];
+
+  const fmtInline = (s) =>
+    escapeHtml(s)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+
+  const closeLists = () => {
+    if (inUl) { out.push("</ul>"); inUl = false; }
+    if (inOl) { out.push("</ol>"); inOl = false; }
+  };
+
+  const flushTable = () => {
+    if (tableBuf.length < 2) {
+      tableBuf.forEach((l) => out.push(`<p>${fmtInline(l)}</p>`));
+      tableBuf = [];
+      return;
+    }
+    const splitRow = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+    const headers = splitRow(tableBuf[0]);
+    const bodyRows = tableBuf.slice(2).map(splitRow);
+    let html = "<table><thead><tr>" + headers.map((h) => `<th>${fmtInline(h)}</th>`).join("") + "</tr></thead><tbody>";
+    bodyRows.forEach((r) => {
+      html += "<tr>" + r.map((c) => `<td>${fmtInline(c)}</td>`).join("") + "</tr>";
+    });
+    html += "</tbody></table>";
+    out.push(html);
+    tableBuf = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+      closeLists();
+      tableBuf.push(trimmed);
+      continue;
+    }
+    if (tableBuf.length) flushTable();
+
+    if (!trimmed) {
+      closeLists();
+      continue;
+    }
+    if (trimmed.startsWith("### ")) {
+      closeLists();
+      out.push(`<h4>${fmtInline(trimmed.slice(4))}</h4>`);
+    } else if (trimmed.startsWith("## ") || trimmed.startsWith("# ")) {
+      closeLists();
+      out.push(`<h3>${fmtInline(trimmed.replace(/^#+\s+/, ""))}</h3>`);
+    } else if (/^[-*•]\s+/.test(trimmed)) {
+      if (inOl) { out.push("</ol>"); inOl = false; }
+      if (!inUl) { out.push("<ul>"); inUl = true; }
+      out.push(`<li>${fmtInline(trimmed.replace(/^[-*•]\s+/, ""))}</li>`);
+    } else if (/^\d+\.\s+/.test(trimmed)) {
+      if (inUl) { out.push("</ul>"); inUl = false; }
+      if (!inOl) { out.push("<ol>"); inOl = true; }
+      out.push(`<li>${fmtInline(trimmed.replace(/^\d+\.\s+/, ""))}</li>`);
+    } else {
+      closeLists();
+      out.push(`<p>${fmtInline(trimmed)}</p>`);
+    }
+  }
+  if (tableBuf.length) flushTable();
+  closeLists();
+  return out.join("");
+}
+
+function populateAiModelOptions(provider, currentModel) {
+  const dl = document.getElementById("ai-model-datalist");
+  const modelInput = document.getElementById("ai-model");
+  const baseInput = document.getElementById("ai-base-url");
+  const keyField = document.getElementById("ai-key-field");
+  const baseField = document.getElementById("ai-baseurl-field");
+  const helpLink = document.getElementById("ai-key-help-link");
+  if (!dl || !modelInput) return;
+
+  const opts = (state.aiStatus?.model_options && state.aiStatus.model_options[provider]) || [];
+  dl.innerHTML = opts.map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`).join("");
+  if (currentModel) {
+    modelInput.value = currentModel;
+  } else if (opts.length) {
+    modelInput.value = opts[0].id;
+  }
+
+  if (keyField) keyField.style.display = provider === "ollama" ? "none" : "";
+  if (baseField) baseField.style.display = provider === "gemini" ? "none" : "";
+  if (helpLink) helpLink.style.display = provider === "gemini" ? "" : "none";
+  if (baseInput) {
+    if (provider === "ollama" && !baseInput.value) baseInput.value = "http://localhost:11434/v1";
+    if (provider === "openai" && (!baseInput.value || baseInput.value.includes("11434"))) {
+      baseInput.value = "https://api.openai.com/v1";
+    }
+  }
+}
+
+async function loadAiStatus() {
+  try {
+    const res = await fetch(`/api/ai/status?months=${state.months}`);
+    const st = await res.json();
+    state.aiStatus = st;
+
+    const badge = document.getElementById("ai-provider-badge");
+    const ctxBadge = document.getElementById("ai-context-badge");
+    const provSel = document.getElementById("ai-provider");
+    const baseInput = document.getElementById("ai-base-url");
+    const settingsPanel = document.getElementById("ai-settings-panel");
+
+    if (badge) {
+      if (st.has_key) {
+        badge.className = "badge badge-green";
+        const mode = st.provider === "ollama" ? "Local Offline" : st.provider.toUpperCase();
+        badge.textContent = `✓ ${mode} · ${st.model}`;
+      } else {
+        badge.className = "badge badge-amber";
+        badge.textContent = `⚠️ ${st.provider.toUpperCase()} key not set — click AI Settings or Copy Prompt`;
+      }
+    }
+
+    if (ctxBadge && st.context_stats) {
+      const cs = st.context_stats;
+      ctxBadge.textContent = cs.has_data
+        ? `Context ready: ${cs.transactions} txns · ${cs.cards} cards (${cs.months}M window, PII-stripped)`
+        : "No statements loaded yet — upload PDFs or try Demo Mode";
+    }
+
+    if (provSel) provSel.value = st.provider;
+    if (baseInput) baseInput.value = st.base_url || "";
+    populateAiModelOptions(st.provider, st.model);
+
+    if (settingsPanel && !st.has_key) {
+      settingsPanel.classList.remove("hidden");
+    }
+  } catch (err) {
+    console.error("Failed loading AI status", err);
+  }
+}
+
+function appendAiMessage(role, content, meta = "") {
+  const log = document.getElementById("ai-chat-log");
+  if (!log) return;
+  const wrap = document.createElement("div");
+  wrap.className = `ai-msg ai-msg-${role}`;
+  const avatar = role === "user" ? "You" : "✨";
+  const bodyHtml = role === "user" ? `<p>${escapeHtml(content).replace(/\n/g, "<br>")}</p>` : renderSafeMarkdown(content);
+  const metaHtml = meta ? `<div class="ai-msg-meta">${escapeHtml(meta)}</div>` : "";
+  wrap.innerHTML = `<div class="ai-msg-avatar">${avatar}</div><div class="ai-msg-bubble">${bodyHtml}${metaHtml}</div>`;
+  log.appendChild(wrap);
+  log.scrollTop = log.scrollHeight;
+  return wrap;
+}
+
+async function sendAiQuestion(questionText) {
+  const text = String(questionText || "").trim();
+  if (!text || state.aiBusy) return;
+
+  state.aiBusy = true;
+  const sendBtn = document.getElementById("btn-ai-send");
+  const inputEl = document.getElementById("ai-chat-input");
+  if (inputEl) inputEl.value = "";
+  if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Thinking..."; }
+
+  state.aiMessages.push({ role: "user", content: text });
+  appendAiMessage("user", text);
+  const pendingEl = appendAiMessage("assistant", "Analyzing your anonymized spend snapshot...");
+
+  try {
+    const res = await fetch("/api/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: state.aiMessages,
+        months: state.months,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      pendingEl?.remove();
+      state.aiMessages.pop();
+      const detail = data.detail || "AI request failed.";
+      appendAiMessage("assistant", `**Could not reach AI provider:** ${detail}\n\nTip: Configure a free Gemini API key or local Ollama in **⚙️ AI Settings**, or click **📋 Copy Prompt (No Key)** to paste into ChatGPT/Gemini web.`);
+      if (detail.toLowerCase().includes("key")) {
+        document.getElementById("ai-settings-panel")?.classList.remove("hidden");
+      }
+      return;
+    }
+    pendingEl?.remove();
+    state.aiMessages.push({ role: "assistant", content: data.reply });
+    const tok = data.total_tokens ? ` · ${data.total_tokens} tokens` : "";
+    appendAiMessage("assistant", data.reply, `${data.provider} · ${data.model}${tok}`);
+  } catch (err) {
+    pendingEl?.remove();
+    state.aiMessages.pop();
+    appendAiMessage("assistant", `**Network error:** ${err.message}`);
+  } finally {
+    state.aiBusy = false;
+    if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = "Send →"; }
+  }
+}
+
+function initAiAdvisor() {
+  document.getElementById("btn-ai-toggle-settings")?.addEventListener("click", () => {
+    document.getElementById("ai-settings-panel")?.classList.toggle("hidden");
+  });
+
+  document.getElementById("ai-provider")?.addEventListener("change", (e) => {
+    populateAiModelOptions(e.target.value, "");
+  });
+
+  document.getElementById("ai-config-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const provider = document.getElementById("ai-provider")?.value || "gemini";
+    const model = document.getElementById("ai-model")?.value.trim() || "";
+    const apiKeyVal = document.getElementById("ai-api-key")?.value.trim();
+    const baseUrl = document.getElementById("ai-base-url")?.value.trim() || "";
+
+    const body = { provider, model, base_url: baseUrl };
+    if (apiKeyVal) body.api_key = apiKeyVal;
+
+    const res = await fetch("/api/ai/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      showToast(err.detail || "Failed to save AI config.", "error");
+      return;
+    }
+    const keyInput = document.getElementById("ai-api-key");
+    if (keyInput) keyInput.value = "";
+    showToast("Saved AI Advisor config locally to secrets/config.yaml!", "success");
+    await loadAiStatus();
+    if (state.aiStatus?.has_key) {
+      document.getElementById("ai-settings-panel")?.classList.add("hidden");
+    }
+  });
+
+  document.getElementById("btn-ai-copy-prompt")?.addEventListener("click", async () => {
+    try {
+      const res = await fetch(`/api/ai/context-prompt?months=${state.months}`);
+      const data = await res.json();
+      await navigator.clipboard.writeText(data.prompt || "");
+      showToast("Copied anonymized spend prompt! Paste into Gemini, ChatGPT, or Claude.", "success");
+    } catch (err) {
+      showToast("Failed to copy prompt: " + err.message, "error");
+    }
+  });
+
+  document.getElementById("btn-ai-clear")?.addEventListener("click", () => {
+    state.aiMessages = [];
+    const log = document.getElementById("ai-chat-log");
+    if (log) {
+      log.innerHTML = `<div class="ai-msg ai-msg-assistant"><div class="ai-msg-avatar">✨</div><div class="ai-msg-bubble"><p><strong>Chat cleared.</strong> Ask a fresh question about your credit cards or click a quick prompt above.</p></div></div>`;
+    }
+  });
+
+  document.querySelectorAll(".ai-chip").forEach((chip) => {
+    chip.addEventListener("click", () => sendAiQuestion(chip.dataset.prompt || ""));
+  });
+
+  const inputEl = document.getElementById("ai-chat-input");
+  inputEl?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendAiQuestion(inputEl.value);
+    }
+  });
+
+  document.getElementById("ai-chat-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    sendAiQuestion(inputEl?.value || "");
+  });
+}
+
+/* ============================================================================
+ * Demo Mode Controls (First-Time Standalone Exploration)
+ * ============================================================================ */
+
+async function refreshDemoBanner() {
+  try {
+    const res = await fetch("/api/demo/status");
+    const st = await res.json();
+    const banner = document.getElementById("demo-banner");
+    if (banner) banner.classList.toggle("hidden", !st.has_demo);
+  } catch (_) {}
+}
+
+function initDemoMode() {
+  document.getElementById("btn-load-demo")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-load-demo");
+    if (btn) { btn.disabled = true; btn.textContent = "Loading Demo Data..."; }
+    try {
+      const res = await fetch("/api/demo/load?months=12", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.detail || "Could not load demo data.", "error");
+        return;
+      }
+      showToast(`Loaded ${data.inserted} synthetic demo transactions across 12 months!`, "success");
+      await loadOverview();
+      await refreshDemoBanner();
+    } catch (err) {
+      showToast("Demo load failed: " + err.message, "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🚀 Try Instant Demo Data"; }
+    }
+  });
+
+  document.getElementById("btn-clear-demo")?.addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/demo/clear", { method: "POST" });
+      const data = await res.json();
+      showToast(`Cleared ${data.deleted || 0} demo transactions.`, "info");
+      await loadOverview();
+      await refreshDemoBanner();
+    } catch (err) {
+      showToast("Failed clearing demo data: " + err.message, "error");
+    }
+  });
+
+  refreshDemoBanner();
+}

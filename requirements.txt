@@ -1,0 +1,30 @@
+# Google APIs (Gmail + Google Sheets)
+google-api-python-client>=2.140.0
+google-auth>=2.30.0
+google-auth-oauthlib>=1.2.0
+google-auth-httplib2>=0.2.0
+
+# PDF decryption & text/table extraction
+pypdf>=5.0.0
+pdfplumber>=0.11.0
+cryptography>=42.0.0
+
+# HTML email parsing, HTTP & config
+beautifulsoup4>=4.12.0
+PyYAML>=6.0.1
+python-dateutil>=2.9.0
+requests>=2.31.0
+
+# Google Gemini API (official google-genai SDK — Interactions API for AI Advisor & fallback MCC categorization)
+google-genai>=3.0.0
+
+# Web App (CardLens)
+fastapi>=0.115.0
+uvicorn>=0.32.0
+python-multipart>=0.0.12
+
+# Charts & Analytics
+matplotlib>=3.9.0
+
+# Testing
+pytest>=8.0.0

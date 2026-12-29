@@ -1,0 +1,330 @@
+# Effective-Dated Indian Credit Card Reward Policies
+# --------------------------------------------------
+# Every card has a chronological list of `versions` with `effective_from` (YYYY-MM)
+# and `effective_to` (YYYY-MM or null for currently active).
+#
+# When auditing any historical statement month, CardLens automatically selects the
+# policy version that was active in THAT exact month — so bank devaluations never
+# break historical audits!
+#
+# Supported tier `match` types:
+#   phonepe_utilities, phonepe_ultimo_10, phonepe_ultimo_5,
+#   sbi_phonepe_10pct, sbi_online_5pct, online_travel, online_shopping,
+#   swiggy, regalia_5x, tata, amazon, utilities, utilities_insurance,
+#   idfc_1x, international, axis_rewards_10x, upi,
+#   dining_grocery_util, dining_grocery, base
+#
+# `rate_mode`:
+#   "percent" (default): reward = eff_amt * rate  (e.g. 0.10 = 10%)
+#   "per_step":          reward = (eff_amt / step) * rate  (e.g. 4 RP per ₹150)
+
+cards:
+  SBI_PhonePe_SELECT:
+    timing:
+      statement_offset: 1
+      billing_start_day: 2
+      match_by_pdf: true
+      cap_period: "calendar_month"
+      bonus_lag: 1
+      label: "Cycle 2nd→1st (Calendar-Month Caps)"
+      note: "Billing cycle runs 2nd→1st with calendar-month reward caps. Excludes Jewellery/Gold (MCC 5944), Govt/Tax (9399), Fuel & Rent; post-Jul 2026 also excludes Gift Cards (MCC 5947) and non-PhonePe UPI."
+    versions:
+      - effective_from: "2025-01"
+        effective_to: "2026-06"
+        summary: "Pre-Jul 2026: 10% PhonePe Util/Travel (cap 2,000), 5% Online (cap 2,000), 1% Base/UPI (cap 2,000); <₹100 = 0"
+        min_amount: 100
+        step: 100
+        tiers:
+          - { name: "10% Utilities/PhonePe", match: "sbi_phonepe_10pct", rate: 0.10, cap: 2000 }
+          - { name: "5% Online", match: "sbi_online_5pct", rate: 0.05, cap: 2000 }
+          - { name: "1% Base/UPI", match: "base", rate: 0.01, cap: 2000 }
+      - effective_from: "2026-07"
+        effective_to: null
+        summary: "Post-Jul 2026 Devaluation: 10% PhonePe Util/Travel (cap 1,500), 5% Online (cap 1,000), 1% Base/UPI (cap 1,000); excludes Gift Cards & external UPI; <₹100 = 0"
+        min_amount: 100
+        step: 100
+        excluded_merchants_re: "\\bwoohoo\\b|qwikcilver|gift\\s*card|\\bcred\\b|dreamplug"
+        tiers:
+          - { name: "10% Utilities/PhonePe", match: "sbi_phonepe_10pct", rate: 0.10, cap: 1500 }
+          - { name: "5% Online", match: "sbi_online_5pct", rate: 0.05, cap: 1000 }
+          - { name: "1% Base/UPI", match: "base", rate: 0.01, cap: 1000 }
+
+  HDFC_PhonePe_Ultimo:
+    timing:
+      statement_offset: 1
+      billing_start_day: 2
+      bonus_lag: 2
+      label: "Cycle 2nd→1st (5% T+1; 10%/1% T+2)"
+      note: "Billing cycle runs 2nd→1st. 5% Select Online Brands posts on T+1; 10% PhonePe App and 1% Scan & Pay post on T+2 (attributed by program summary back to true spend month; latest spend month is pending_lag)."
+    versions:
+      - effective_from: "2025-01"
+        effective_to: null
+        summary: "10% PhonePe App (Utilities/Recharges/ConfirmTkt/MMT, cap 1,000), 5% 7 Select Online Brands (cap 500), 1% Scan & Pay (cap 500)"
+        min_amount: 0
+        step: 0
+        rounding: "nearest"
+        tiers:
+          - { name: "10% Utilities/PhonePe", match: "phonepe_ultimo_10", rate: 0.10, cap: 1000 }
+          - { name: "5% Select Online Brands", match: "phonepe_ultimo_5", rate: 0.05, cap: 500 }
+          - { name: "1% Base/UPI", match: "base", rate: 0.01, cap: 500 }
+
+  HDFC_Swiggy:
+    timing:
+      statement_offset: 1
+      billing_start_day: 2
+      bonus_lag: 0
+      label: "Cycle 2nd→1st (T+1)"
+      note: "Billing cycle runs 2nd→1st. Post-May 2026 cashback posts T+2 days per txn (₹249 min on 10% Swiggy, ₹100 min on 5%/1%); early-cycle carry-ins are attributed back to the prior spend month."
+    versions:
+      - effective_from: "2024-01"
+        effective_to: "2026-04"
+        summary: "Pre-May 2026: 10% Swiggy/Instamart (cap ₹1,500), 5% Online MCCs (cap ₹1,500), 1% Base (cap ₹500); ≥₹100 min"
+        min_amount: 100
+        step: 0
+        rounding: "exact"
+        tiers:
+          - { name: "10% Swiggy", match: "swiggy", rate: 0.10, cap: 1500 }
+          - { name: "5% Online MCC", match: "online_shopping", rate: 0.05, cap: 1500 }
+          - { name: "1% Base", match: "base", rate: 0.01, cap: 500 }
+      - effective_from: "2026-05"
+        effective_to: "2027-01"
+        summary: "Post-May 2026: 10% Swiggy/Instamart (≥₹249, cap ₹1,500), 5% Online MCCs (≥₹100, cap ₹1,500), 1% Base (≥₹100, cap ₹500)"
+        min_amount: 100
+        step: 0
+        rounding: "exact"
+        tiers:
+          - { name: "10% Swiggy", match: "swiggy", rate: 0.10, cap: 1500, min_amount: 249 }
+          - { name: "5% Online MCC", match: "online_shopping", rate: 0.05, cap: 1500 }
+          - { name: "1% Base", match: "base", rate: 0.01, cap: 500 }
+      - effective_from: "2027-02"
+        effective_to: null
+        summary: "Swiggy Ornge Migration (by 15 Jan 2027, LTF): 5% Swiggy/Instamart (cap ₹1,500), 5% Online Shopping (cap ₹1,500), 1% Base (cap ₹500)"
+        min_amount: 100
+        step: 0
+        rounding: "exact"
+        tiers:
+          - { name: "5% Swiggy Ornge", match: "swiggy", rate: 0.05, cap: 1500, min_amount: 249 }
+          - { name: "5% Online MCC", match: "online_shopping", rate: 0.05, cap: 1500 }
+          - { name: "1% Base", match: "base", rate: 0.01, cap: 500 }
+
+  HDFC_Regalia_Gold:
+    timing:
+      statement_offset: 1
+      billing_start_day: 2
+      bonus_lag: 1
+      label: "Cycle 2nd→1st (Base T+1; SmartBuy T+2)"
+      note: "Billing cycle runs 2nd→1st. Base points post on next statement; effective 15 May 2026 revised to 5 RP/₹200 base & 25 RP/₹200 (5x) on Myntra, Nykaa, Reliance Digital, M&S & GyFTR SmartBuy."
+    versions:
+      - effective_from: "2023-01"
+        effective_to: "2026-04"
+        summary: "Pre-May 2026: 4 RP/₹150 base + 5x (20 RP/₹150) on Myntra, Nykaa, Reliance Digital, M&S & GyFTR SmartBuy (<₹150 = 0)"
+        min_amount: 150
+        step: 150
+        rate_mode: "per_step"
+        tiers:
+          - { name: "5x Partner/SmartBuy (20 RP/₹150)", match: "regalia_5x", rate: 20.0 }
+          - { name: "Base (4 RP/₹150)", match: "base", rate: 4.0 }
+      - effective_from: "2026-05"
+        effective_to: null
+        summary: "Post-May 2026: 5 RP/₹200 base + 5x (25 RP/₹200) on Myntra, Nykaa, Reliance Digital, M&S & GyFTR SmartBuy (<₹200 = 0)"
+        min_amount: 200
+        step: 200
+        rate_mode: "per_step"
+        tiers:
+          - { name: "5x Partner/SmartBuy (25 RP/₹200)", match: "regalia_5x", rate: 25.0 }
+          - { name: "Base (5 RP/₹200)", match: "base", rate: 5.0 }
+
+  HDFC_Tata_Neu_Infinity:
+    timing:
+      statement_offset: 1
+      bonus_lag: 1
+      label: "Base T+1; NeuPass T+2"
+      note: "Base 1.5% posts on statement; extra 3.5%–5% NeuCoins credit directly inside the Tata Neu app."
+    versions:
+      - effective_from: "2023-01"
+        effective_to: null
+        summary: "5% Tata Brands/NeuPass, 1.5% UPI & Base (≥₹100)"
+        min_amount: 100
+        step: 0
+        tiers:
+          - { name: "5% Tata Brands", match: "tata", rate: 0.05 }
+          - { name: "1.5% Base/UPI", match: "base", rate: 0.015 }
+
+  ICICI_Amazon_Pay:
+    timing:
+      statement_offset: 1
+      bonus_lag: 0
+      label: "Next statement (T+1)"
+      note: "Earned on M-1 net spends (after refunds); auto-transferred to Amazon Pay wallet on month M's statement."
+    versions:
+      - effective_from: "2022-01"
+        effective_to: null
+        summary: "5% Amazon Prime (unlimited), 2% Utilities/Partners, 1% Base (floored per txn, net of refunds)"
+        min_amount: 0
+        step: 0
+        tiers:
+          - { name: "5% Amazon Prime", match: "amazon", rate: 0.05 }
+          - { name: "2% Utilities", match: "utilities", rate: 0.02 }
+          - { name: "1% Base", match: "base", rate: 0.01 }
+
+  Axis_SuperMoney_RuPay:
+    timing:
+      statement_offset: 1
+      bonus_lag: 0
+      label: "Earned T+1, credited T+2"
+      note: "Statement prints total earned (3% on ≥₹100 UPI QR, floored per txn); actual bill credit caps at ₹100/mo from Oct 2026 without non-UPI spend."
+    versions:
+      - effective_from: "2025-01"
+        effective_to: null
+        summary: "3% SuperMoney UPI QR on ≥₹100 txns (floored per txn; bill credit capped ₹100/mo from Oct 2026)"
+        min_amount: 100
+        step: 0
+        global_cap: 500
+        tiers:
+          - { name: "3% SuperMoney UPI", match: "upi", rate: 0.03 }
+          - { name: "1% Non-UPI", match: "base", rate: 0.01 }
+
+  HSBC_Live_Plus:
+    timing:
+      statement_offset: 0
+      billing_start_day: 28
+      next_statement_credit: true
+      bonus_lag: 1
+      label: "Cycle 28th→27th (Credits Next Stmt)"
+      note: "Statement runs 28th of prev month to 27th of stmt month; cashback (floored per txn, excl. one-time Intro Offer) posts on the following statement (28th). Excludes Jewellery (MCC 5944), Hospitals (MCC 8062), Education, Insurance, Fuel, Rent, Wallet & Govt."
+    versions:
+      - effective_from: "2024-01"
+        effective_to: "2026-06"
+        summary: "Pre-Jul 2026: 10% Dining & Groceries (cap ₹1,000/mo), 1.5% Base"
+        min_amount: 0
+        step: 0
+        rounding: "floor"
+        excluded_mccs: ["5944", "8062", "8211", "8220", "8241", "8244", "8249", "8299", "6300", "5960"]
+        excluded_categories: ["Jewellery", "Education", "Rent & Education", "Insurance", "Wallet & UPI", "Fuel", "Government & Tax"]
+        tiers:
+          - { name: "10% Dining & Groceries", match: "dining_grocery", rate: 0.10, cap: 1000 }
+          - { name: "1.5% Base", match: "base", rate: 0.015 }
+      - effective_from: "2026-07"
+        effective_to: null
+        summary: "Post-Jul 2026 Upgrade: 10% Dining + Groceries + Utilities/Telecom (cap ₹1,200/mo, floored per txn), 1.5% Base; excludes Jewellery (MCC 5944)"
+        min_amount: 0
+        step: 0
+        rounding: "floor"
+        excluded_mccs: ["5944", "8062", "8211", "8220", "8241", "8244", "8249", "8299", "6300", "5960"]
+        excluded_categories: ["Jewellery", "Education", "Rent & Education", "Insurance", "Wallet & UPI", "Fuel", "Government & Tax"]
+        tiers:
+          - { name: "10% Dining/Grocery/Utilities", match: "dining_grocery_util", rate: 0.10, cap: 1200 }
+          - { name: "1.5% Base", match: "base", rate: 0.015 }
+
+  IDFC_FIRST_Wealth:
+    timing:
+      statement_offset: 1
+      bonus_lag: 0
+      label: "Next statement (T+1)"
+      note: "Points never expire; posts on month M statement for M-1 spends."
+    versions:
+      - effective_from: "2022-01"
+        effective_to: "2024-04"
+        summary: "Pre-May 2024: 3x RP/₹150 up to ₹30k/mo, 10x above ₹30k"
+        min_amount: 150
+        step: 150
+        rate_mode: "per_step"
+        incremental_threshold: 30000
+        incremental_extra_rate: 7.0
+        tiers:
+          - { name: "3x Base (3 RP/₹150)", match: "base", rate: 3.0 }
+      - effective_from: "2024-05"
+        effective_to: null
+        summary: "Post-May 2024: 3 RP per ₹200 (1.5% RP) up to ₹20k/mo, 10 RP per ₹200 above ₹20k (1 RP = ₹0.25)"
+        min_amount: 0
+        step: 0
+        rate_mode: "percent"
+        rounding: "exact"
+        floor_final: true
+        incremental_threshold: 20000
+        incremental_extra_rate: 0.035
+        tiers:
+          - { name: "3x Base (3 RP/₹200)", match: "base", rate: 0.015 }
+
+  IDFC_FIRST_WOW:
+    timing:
+      statement_offset: 1
+      billing_start_day: 2
+      match_by_pdf: true
+      bonus_lag: 0
+      label: "Cycle 2nd→1st (T+1)"
+      note: "4 RP per ₹200 pro-rata floored per txn (0% Forex markup); 1x (0.5%) on utilities, insurance, FASTag & railways. Matched by statement PDF."
+    versions:
+      - effective_from: "2023-01"
+        effective_to: null
+        summary: "4 RP per ₹200 (2% RP pro-rata floored per txn; 0.5% on Util/Ins/Rail/FASTag; 0% Forex)"
+        min_amount: 0
+        step: 0
+        rate_mode: "percent"
+        rounding: "floor"
+        tiers:
+          - { name: "1x Util/Ins/Rail/FASTag", match: "idfc_1x", rate: 0.005 }
+          - { name: "4x Base (4 RP/₹200)", match: "base", rate: 0.02 }
+
+  ICICI_Sapphiro:
+    timing:
+      statement_offset: 1
+      billing_start_day: 2
+      match_by_pdf: true
+      bonus_lag: 0
+      label: "Cycle 2nd→1st (T+1)"
+      note: "2 RP/₹100 domestic (pro-rata floored per txn), 4 RP/₹100 international, 1 RP/₹100 utilities & insurance. Matched by statement PDF."
+    versions:
+      - effective_from: "2023-01"
+        effective_to: null
+        summary: "2 RP/₹100 Domestic, 4 RP/₹100 International, 1 RP/₹100 Utilities & Insurance (pro-rata floored per txn)"
+        min_amount: 0
+        step: 0
+        rate_mode: "percent"
+        rounding: "floor"
+        tiers:
+          - { name: "1 RP/₹100 Util/Ins", match: "utilities_insurance", rate: 0.01 }
+          - { name: "4 RP/₹100 Intl", match: "international", rate: 0.04 }
+          - { name: "2 RP/₹100 Domestic", match: "base", rate: 0.02 }
+
+  Axis_Rewards:
+    timing:
+      statement_offset: 1
+      billing_start_day: 3
+      match_by_pdf: true
+      bonus_lag: 1
+      balance_delta_earned: true
+      label: "Cycle 3rd→1st (EDGE Bal Δ)"
+      note: "Axis PDF prints pooled closing EDGE balance as of ~30th (no Earned column); earned is derived from closing balance delta. Txns on 28th–1st post on next statement."
+    versions:
+      - effective_from: "2024-01"
+        effective_to: null
+        summary: "2 EDGE RP/₹125 base + 10X (20 RP/₹125, cap 1,120) on Apparel & Dept Stores (excl. supermarkets); <₹125 = 0"
+        min_amount: 125
+        step: 125
+        rate_mode: "per_step"
+        rounding: "floor"
+        excluded_categories: ["Utilities & Telecom", "Insurance", "Education", "Rent & Education", "Wallet & UPI", "Fuel", "Government & Tax"]
+        excluded_merchants_re: "\\bwoohoo\\b|qwikcilver|gift\\s*card|fastag|nhai|\\btoll\\b"
+        tiers:
+          - { name: "10X Apparel & Dept Stores (20 RP/₹125)", match: "axis_rewards_10x", rate: 20.0, cap: 1120 }
+          - { name: "Base (2 RP/₹125)", match: "base", rate: 2.0 }
+
+  IndusInd_Tiger:
+    timing:
+      statement_offset: 1
+      billing_start_day: 4
+      match_by_pdf: true
+      bonus_lag: 0
+      label: "Cycle 4th→3rd (T+1)"
+      note: "1–6 RP/₹100 tiered by annual spend (1 RP/₹100 ≤₹1L slab, rounded to nearest integer per txn). Matched by statement PDF."
+    versions:
+      - effective_from: "2024-01"
+        effective_to: null
+        summary: "1 RP/₹100 (≤₹1L annual slab; up to 6 RP/₹100 on higher slabs; rounded to nearest integer per txn)"
+        min_amount: 0
+        step: 0
+        rate_mode: "percent"
+        rounding: "nearest"
+        tiers:
+          - { name: "1 RP/₹100 (≤₹1L slab)", match: "base", rate: 0.01 }

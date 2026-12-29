@@ -1,0 +1,107 @@
+# Bank identification rules & Gmail search hints for Indian credit card issuers.
+banks:
+  hdfc:
+    display_name: "HDFC Bank"
+    sender_domains:
+      - "hdfcbank.net"
+      - "hdfcbank.com"
+      - "hdfc.bank.in"
+    keywords: ["hdfc bank", "hdfc credit card", "infinia", "diners", "regalia", "millennia", "swiggy hdfc", "tata neu", "phonepe ultimo"]
+
+  icici:
+    display_name: "ICICI Bank"
+    sender_domains:
+      - "icicibank.com"
+      - "icici.bank.in"
+    keywords: ["icici bank", "amazon pay icici", "sapphiro", "rubyx", "coral", "emeralde"]
+
+  axis:
+    display_name: "Axis Bank"
+    sender_domains:
+      - "axisbank.com"
+      - "axis.bank.in"
+    keywords: ["axis bank", "magnus", "atlas", "ace", "flipkart axis", "airtel axis", "vistara", "supermoney", "axis rewards", "amex privilege"]
+
+  sbi:
+    display_name: "SBI Card"
+    sender_domains:
+      - "sbicard.com"
+      - "sbi.bank.in"
+    keywords: ["sbi card", "sbicard", "cashback sbi", "simplyclick", "simplysave", "aurum", "phonepe sbi"]
+
+  idfc:
+    display_name: "IDFC FIRST Bank"
+    sender_domains:
+      - "idfcfirstbank.com"
+      - "idfcfirst.bank.in"
+    keywords: ["idfc first", "first wealth", "first select", "first millennia", "club vistara idfc"]
+
+  pnb:
+    display_name: "PNB"
+    sender_domains:
+      - "pnb.co.in"
+      - "pnb.bank.in"
+    keywords: ["pnb credit card", "punjab national bank"]
+
+  federal:
+    display_name: "Federal Bank"
+    sender_domains:
+      - "federalbank.co.in"
+      - "federal.bank.in"
+    keywords: ["scapia", "federal bank", "federal credit card"]
+
+  yesbank:
+    display_name: "Yes Bank"
+    sender_domains:
+      - "yesbank.in"
+      - "yes.bank.in"
+      - "yesbank.co.in"
+    keywords: ["yes bank", "yesbank", "kiwi", "klick", "finbooster", "reserv", "marquee"]
+
+  kotak:
+    display_name: "Kotak Mahindra Bank"
+    sender_domains:
+      - "kotak.com"
+      - "kotak.bank.in"
+    keywords: ["kotak", "kotak mahindra", "zen signature", "league platinum", "myntra kotak"]
+
+  indusind:
+    display_name: "IndusInd Bank"
+    sender_domains:
+      - "indusind.com"
+      - "indusind.bank.in"
+    keywords: ["indusind", "eazydiner", "pinnacle", "legend credit card", "tiger credit card"]
+
+  hsbc:
+    display_name: "HSBC India"
+    sender_domains:
+      - "hsbc.co.in"
+      - "hsbc.com"
+    keywords: ["hsbc", "live+", "cashback credit card", "premier mastercard"]
+
+  onecard:
+    display_name: "OneCard"
+    sender_domains:
+      - "getonecard.app"
+      - "fplabs.tech"
+    keywords: ["onecard", "one credit card"]
+
+  amex:
+    display_name: "American Express"
+    sender_domains:
+      - "aexp.com"
+      - "americanexpress.com"
+    keywords: ["american express", "amex", "membership rewards", "platinum travel"]
+
+# Broad Gmail search queries executed across each connected email account.
+# Keeping queries focused avoids scanning unrelated personal emails.
+gmail_queries:
+  statements: >-
+    has:attachment filename:pdf
+    ("credit card" OR "sbicard" OR "onecard")
+    ("statement" OR "e-statement")
+    -from:paytm.com -subject:"congratulations" -subject:"welcome" -subject:"approved" -subject:"application"
+  alerts: >-
+    ("credit card" OR "card ending" OR "card xx" OR "card no" OR "a/c xx")
+    ("spent" OR "transaction" OR "debited" OR "charged" OR "purchase" OR "alert")
+    -category:promotions -category:social -from:paytm.com
