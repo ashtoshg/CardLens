@@ -177,7 +177,7 @@ def test_rounding_nearest_half_up_and_exclusions():
         _mk_tx("2026-06-10", "SMALL SHOP", 42.0),           # 0.42 -> 0
         _mk_tx("2026-06-11", "HALF UP SHOP", 50.0),         # 0.50 -> 1
         _mk_tx("2026-06-12", "BOOKMYSHOW", 83.78),          # 0.8378 -> 1
-        _mk_tx("2026-06-17", "CTRLX TECH", 283.95),         # 2.8395 -> 3
+        _mk_tx("2026-06-17", "DEMO BISTRO", 283.95),        # 2.8395 -> 3
         _mk_tx("2026-06-26", "BOOKMYSHOW", 299.12),         # 2.9912 -> 3
         _mk_tx("2026-06-27", "LOUNGE USAGE CHARGES ON PRIORITY PASS", 2769.87),  # excluded -> 0
     ]
@@ -192,7 +192,7 @@ def test_rounding_nearest_half_up_and_exclusions():
         _mk_tx("2026-09-10", "UPI-SWIGGY", 69.0, "Dining & Food Delivery", "DEBIT", "5812"),                      # 5% = 3.45 -> 3
         _mk_tx("2026-09-11", "UPI-MYNTRA", 677.50, "Online Shopping", "DEBIT", "5651"),                           # 5% = 33.875 -> 34
         _mk_tx("2026-09-12", "UPI-EAZYDINER PRIVATE", 936.0, "Dining & Food Delivery", "DEBIT", "5812"),          # NOT in 7 brands -> 1% = 9
-        _mk_tx("2026-09-20", "UPI-AKRUTHI INFRA BUILD DEVEL", 60.0, "Rent & Education", "DEBIT", "6513"),         # MCC 6513 -> 0
+        _mk_tx("2026-09-20", "UPI-DEMO PROPERTY MGMT", 60.0, "Rent & Education", "DEBIT", "6513"),                # MCC 6513 -> 0
         _mk_tx("2026-09-22", "UPI CC-30-08-2026-123456789012", 1987.38, "Wallet & UPI", "CREDIT", "6012"),        # skipped
     ]
     ultimo_pts, _, _, _ = _estimate_expected_rewards("HDFC_PhonePe_Ultimo", "2026-09", ultimo_txs, policies)
@@ -297,7 +297,7 @@ def test_hdfc_regalia_gold_may_2026_devaluation_and_refund_steps():
         _mk_tx("2026-10-03", "MyntraBangalore", 764.0, "Online Shopping", "CREDIT"),       # -3 * 25 = -75
         _mk_tx("2026-10-10", "SWIGGY_FOOD", 198.0, "Dining & Food Delivery", "DEBIT"),     # <200 -> 0
         _mk_tx("2026-10-25", "EMI GYFTR SMARTBUY", 4118.0, "Travel - Flights", "DEBIT"),   # 20 * 25 = 500
-        _mk_tx("2026-10-29", "Fashnear Tech", 402.0, "Other", "DEBIT"),                    # 2 * 5 = 10
+        _mk_tx("2026-10-29", "Demo Store", 402.0, "Other", "DEBIT"),                       # 2 * 5 = 10
     ]
     post_pts, _, _, _ = _estimate_expected_rewards("HDFC_Regalia_Gold", "2026-10", post_txs, policies)
     # Myntra net = 750 - 700 = 50; GyFTR = 500; Base = 10 -> 560
@@ -314,7 +314,7 @@ def test_sbi_calendar_month_caps_exclusions_and_wow_sapphiro_hsbc_policies():
         _mk_tx("2026-09-08", "UPI-Bharat Connect Uties", 12000.0, "Utilities & Telecom"),  # 1200
         _mk_tx("2026-09-24", "MAKEMYTRIP INDIA PRIVA IN", 4504.20, "Travel - Flights"),    # 450 -> 10% capped at 1500
         _mk_tx("2026-09-12", "UPI-Getaway", 647.0, "Wallet & UPI"),                        # 5% = 30
-        _mk_tx("2026-09-27", "UPI-ASHIRWAD VEG NEW", 115.0, "Dining & Food Delivery"),     # offline UPI -> 1% = 1
+        _mk_tx("2026-09-27", "UPI-LOCAL VEG CAFE", 115.0, "Dining & Food Delivery"),          # offline UPI -> 1% = 1
         _mk_tx("2026-09-28", "WOOHOO IN IN", 403.0, "Online Shopping"),                    # excluded -> 0
         _mk_tx("2026-09-28", "UPI-CRED", 2865.0, "Wallet & UPI"),                          # excluded -> 0
     ]

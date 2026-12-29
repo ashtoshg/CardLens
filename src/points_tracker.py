@@ -38,7 +38,7 @@ POINTS_HEADERS = [
 # Card valuation metadata: (reward_type, inr_per_point, best_action, auto_credit)
 CARD_REWARD_META: dict[str, tuple[str, float, str, bool]] = {
     "HDFC_Regalia_Gold": ("HDFC Reward Points", 0.92, "Transfer 2:1 to Accor (~₹0.92/pt) or SmartBuy Flights (₹0.50/pt)", False),
-    "HDFC_PhonePe_Ultimo": ("HDFC Cash Points", 1.00, "Redeem as statement credit BEFORE closing in Mar 2027", False),
+    "HDFC_PhonePe_Ultimo": ("HDFC Cash Points", 1.00, "Redeem as statement credit (₹1/pt)", False),
     "HDFC_Swiggy": ("Auto Statement Cashback", 1.00, "Auto-credited to monthly statement", True),
     "HDFC_Tata_Neu_Infinity": ("Tata NeuCoins", 1.00, "Auto-transferred to Tata Neu app (use on BigBasket/1mg/Air India)", True),
     "SBI_PhonePe_SELECT": ("SBI Reward Points", 1.00, "Redeem in multiples of 500/2000 against statement credit", False),
