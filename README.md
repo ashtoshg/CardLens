@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/FastAPI-Local%20Web%20App-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/Privacy-100%25%20Local%20SQLite-16A34A" alt="100% Local SQLite" />
   <img src="https://img.shields.io/badge/AI%20Advisor-Gemini%20%7C%20Ollama%20%7C%20OpenAI-6366F1" alt="AI Advisor" />
+  <img src="https://img.shields.io/badge/License-MIT-0EA5E9" alt="MIT License" />
 </p>
 
 **CardLens** is a 100% local, self-hosted Indian credit card analytics dashboard, reward-shortfall auditor, credit bureau tracker, and **built-in AI Credit Card Advisor**.
