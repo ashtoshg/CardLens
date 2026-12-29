@@ -1455,12 +1455,13 @@ th.num, td.num {
 
 .ai-drawer-settings {
   margin: 0 16px 10px;
-  padding: 12px;
+  padding: 12px 14px 14px;
   background: #f8fafc;
   border: 1px solid var(--border);
   border-radius: 10px;
-  max-height: 290px;
+  max-height: 46vh;
   overflow-y: auto;
+  flex-shrink: 0;
 }
 
 .ai-drawer-chips {

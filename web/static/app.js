@@ -1238,7 +1238,7 @@ async function loadRecommendations(mode = "auto", forceRefresh = false) {
     }
   }
   if (cfgBtn) {
-    cfgBtn.classList.toggle("hidden", Boolean(data.ai_available));
+    cfgBtn.classList.remove("hidden");
   }
 
   // Render Executive Strategy Summary
