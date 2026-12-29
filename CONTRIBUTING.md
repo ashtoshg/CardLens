@@ -9,8 +9,8 @@ Thank you for helping make **CardLens** a better, privacy-first credit card anal
 ```bash
 git clone https://github.com/ashtoshg/cardlens.git cardlens
 cd cardlens
-python3 -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1
+python3.12 -m venv .venv          # requires Python 3.11+
+source .venv/bin/activate         # Windows: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 

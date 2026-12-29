@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
+  <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/FastAPI-Local%20Web%20App-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/Privacy-100%25%20Local%20SQLite-16A34A" alt="100% Local SQLite" />
   <img src="https://img.shields.io/badge/AI%20Advisor-Gemini%20%7C%20Ollama%20%7C%20OpenAI-6366F1" alt="AI Advisor" />
@@ -49,7 +49,7 @@ It decrypts password-protected monthly statement PDFs locally in memory, maps ev
 
 ## Quick Start (Standalone Local Setup)
 
-CardLens is completely self-contained and runs anywhere with **Python 3.10+** or **Docker** (macOS, Linux, Windows).
+CardLens is completely self-contained and runs anywhere with **Python 3.11+** or **Docker** (macOS, Linux, Windows).
 
 ### Option 1: Zero-Command Setup with Any AI Coding Agent (Claude Code, Gemini CLI, Codex, Cursor, etc.)
 
@@ -57,7 +57,7 @@ If you use an AI coding assistant with terminal access (**Claude Code**, **Gemin
 
 ```text
 Clone https://github.com/ashtoshg/cardlens.git into a local folder named
-"cardlens", create a Python 3 virtual environment (.venv), install
+"cardlens", create a Python 3.11+ virtual environment (.venv), install
 requirements.txt, run pytest to verify the setup, and start the CardLens
 web dashboard at http://127.0.0.1:8000.
 
@@ -84,8 +84,8 @@ chmod +x start.sh
 git clone https://github.com/ashtoshg/cardlens.git cardlens
 cd cardlens
 
-# Create virtual environment
-python3 -m venv .venv
+# Create virtual environment (requires Python 3.11+; on macOS use python3.12 if python3 is 3.9)
+python3.12 -m venv .venv   # or: python3 -m venv .venv (if >= 3.11)
 # macOS / Linux:
 source .venv/bin/activate
 # Windows (PowerShell):

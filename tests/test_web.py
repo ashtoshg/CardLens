@@ -556,4 +556,16 @@ def test_spa_tab_routes_serve_html():
     assert client.get("/api/does-not-exist").status_code == 404
 
 
+def test_cold_start_cache_without_data_dir(tmp_path):
+    from web.cache_store import get_or_compute_cached
+
+    # Brand-new clone where data/ directory does not exist yet must NOT raise OperationalError
+    fresh_db = tmp_path / "nonexistent_data_dir" / "spend.db"
+    assert not fresh_db.parent.exists()
+    res = get_or_compute_cached(fresh_db, "cold:test", lambda: {"empty": True})
+    assert res == {"empty": True}
+    assert fresh_db.exists()
+
+
+
 

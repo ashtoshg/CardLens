@@ -18,6 +18,11 @@ _WARM_LOCK = threading.Lock()
 _WARM_RUNNING = False
 
 
+def _connect(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    return sqlite3.connect(str(db_path))
+
+
 def ensure_cache_schema(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
@@ -89,7 +94,7 @@ def get_or_extract_pdf_points(
     path_str = str(pdf_path.resolve())
     mtime = pdf_path.stat().st_mtime
 
-    conn = sqlite3.connect(str(db_path))
+    conn = _connect(db_path)
     conn.row_factory = sqlite3.Row
     try:
         ensure_cache_schema(conn)
@@ -145,7 +150,7 @@ def get_or_extract_pdf_points(
 
 
 def get_cached_json(db_path: Path, cache_key: str, data_version: str) -> Optional[dict[str, Any]]:
-    conn = sqlite3.connect(str(db_path))
+    conn = _connect(db_path)
     try:
         ensure_cache_schema(conn)
         row = conn.execute(
@@ -160,7 +165,7 @@ def get_cached_json(db_path: Path, cache_key: str, data_version: str) -> Optiona
 
 
 def set_cached_json(db_path: Path, cache_key: str, data_version: str, payload: dict[str, Any]) -> None:
-    conn = sqlite3.connect(str(db_path))
+    conn = _connect(db_path)
     try:
         ensure_cache_schema(conn)
         conn.execute(
