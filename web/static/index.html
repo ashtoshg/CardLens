@@ -17,7 +17,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261230d" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261230h" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -134,6 +134,23 @@
             <div class="sync-progress-fill" id="sync-progress-fill" style="width: 10%"></div>
           </div>
           <div class="sync-stats" id="sync-stats">0 / 0 emails</div>
+        </div>
+      </div>
+
+      <!-- Actionable Sync Issue / Locked PDFs Banner -->
+      <div id="sync-issue-banner" class="sync-issue-banner hidden">
+        <div class="sync-issue-left">
+          <span class="sync-issue-icon" id="sync-issue-icon">🔒</span>
+          <div>
+            <strong id="sync-issue-title">Some credit card PDF statements are password-protected</strong>
+            <div class="sync-issue-detail" id="sync-issue-detail">
+              Fill in your First Name &amp; DOB (DDMMYYYY) on Connect &amp; Import so CardLens can unlock and parse them automatically.
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-sync-issue-fix">Enter PDF Hints →</button>
+          <button type="button" class="btn-icon-close" id="btn-dismiss-sync-issue" title="Dismiss">✕</button>
         </div>
       </div>
 
@@ -956,13 +973,38 @@
               </div>
             </div>
             <div id="gmail-status-box" class="status-box">Checking Gmail OAuth status...</div>
+            <div id="gmail-locked-alert" class="admin-callout hidden" style="margin-bottom:12px;border-color:var(--warning);">
+              <strong id="gmail-locked-title">🔒 Password hints needed to unlock bank PDFs</strong>
+              <p id="gmail-locked-msg">Most Indian bank statements (HDFC, ICICI, Axis, SBI, IDFC) are password-protected using your First Name + DOB (e.g. <code>FIRST4+DDMM</code> or <code>DDMMYYYY</code>). Enter them below and click <strong>Unlock &amp; Full Re-Scan</strong>.</p>
+            </div>
+            <div id="gmail-pdf-profile-box" class="pdf-profile-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+                <strong style="font-size:13px;">🔑 PDF Auto-Unlock Profile (Saved Locally in secrets/config.yaml)</strong>
+                <span id="gmail-profile-badge" class="badge badge-amber">Not set</span>
+              </div>
+              <div class="form-grid-2" style="margin-bottom:8px;">
+                <div class="field" style="margin-bottom:0;">
+                  <label for="gmail-pdf-name">First Name (as on card)</label>
+                  <input type="text" id="gmail-pdf-name" placeholder="e.g. Rahul" />
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <label for="gmail-pdf-dob">DOB (DDMMYYYY)</label>
+                  <input type="password" id="gmail-pdf-dob" placeholder="e.g. 15081998" autocomplete="off" />
+                </div>
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label for="gmail-pdf-last4">Card Last 4 Digits (comma-separated, optional — helps SBI/HDFC)</label>
+                <input type="text" id="gmail-pdf-last4" placeholder="e.g. 1234, 5678" />
+              </div>
+            </div>
             <div class="field" style="margin-bottom:14px;">
-              <label for="journey-start">When did your credit card journey start? (First-time backfill only)</label>
+              <label for="journey-start">When did your credit card journey start? (First-time backfill / Full Re-Scan)</label>
               <input type="month" id="journey-start" value="2023-04" />
-              <span class="muted" style="font-size:11.5px;">Used only for your first sync. After backfill, CardLens automatically fetches only new/missing statements after your latest synced date.</span>
+              <span class="muted" style="font-size:11.5px;">Used for your first sync or Full Re-Scan. Regular checks fetch only newer statements automatically.</span>
             </div>
             <div class="gmail-actions" style="display:flex;gap:10px;flex-wrap:wrap;">
               <button type="button" id="btn-gmail-sync" class="btn btn-primary">↻ Check for New Statements</button>
+              <button type="button" id="btn-gmail-rescan" class="btn btn-outline" title="Save hints above and re-scan all statements from Journey Start">🔓 Unlock &amp; Full Re-Scan</button>
               <a href="/api/gmail/connect" id="btn-gmail-connect" class="btn btn-outline">Connect Another Gmail (OAuth)</a>
             </div>
             <details class="help-box" id="oauth-setup-details" style="cursor:pointer;">
@@ -1159,6 +1201,6 @@
     </form>
   </aside>
 
-  <script src="/static/app.js?v=20261230d"></script>
+  <script src="/static/app.js?v=20261230h"></script>
 </body>
 </html>

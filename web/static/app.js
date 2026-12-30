@@ -2191,6 +2191,8 @@ async function loadGmailStatus() {
 
   const accountsHtml = data.synced_accounts.length
     ? data.synced_accounts.map((a) => `<span class="badge badge-green" style="margin:2px;">✓ ${escapeHtml(a)}</span>`).join(" ")
+    : data.saved_tokens && data.saved_tokens.length
+    ? data.saved_tokens.map((t) => `<span class="badge badge-blue" style="margin:2px;">✓ ${escapeHtml(t.replace(/^token_|\.json$/g, ""))}</span>`).join(" ")
     : `<span class="muted">No accounts synced yet</span>`;
 
   const connectedBadge = data.oauth_configured
@@ -2205,6 +2207,51 @@ async function loadGmailStatus() {
     </div>
     <div><strong>Connected Accounts:</strong><div style="margin-top:6px;">${accountsHtml}</div></div>
   `;
+
+  const prof = data.pdf_profile || {};
+  const profBadge = document.getElementById("gmail-profile-badge");
+  const fnEl = document.getElementById("gmail-pdf-name");
+  const dobEl = document.getElementById("gmail-pdf-dob");
+  const l4El = document.getElementById("gmail-pdf-last4");
+  if (fnEl && !fnEl.value && prof.first_name) fnEl.value = prof.first_name;
+  if (l4El && !l4El.value && prof.card_last4_list?.length) l4El.value = prof.card_last4_list.join(", ");
+  if (dobEl && prof.has_dob) dobEl.placeholder = "Saved locally — leave blank to keep";
+  if (profBadge) {
+    if (prof.configured) {
+      profBadge.className = "badge badge-green";
+      profBadge.textContent = "✓ Saved";
+    } else {
+      profBadge.className = "badge badge-amber";
+      profBadge.textContent = "Fill Name + DOB";
+    }
+  }
+
+  const lockedAlert = document.getElementById("gmail-locked-alert");
+  const lockedTitle = document.getElementById("gmail-locked-title");
+  const lockedMsg = document.getElementById("gmail-locked-msg");
+  const lockedCount = Number(data.last_pdfs_locked || 0);
+  if (lockedAlert) {
+    if (lockedCount > 0) {
+      lockedAlert.classList.remove("hidden");
+      if (lockedTitle) lockedTitle.textContent = `🔒 ${lockedCount} statement PDF(s) couldn't be unlocked`;
+      const ex = (data.locked_examples || []).length
+        ? ` Examples: ${escapeHtml(data.locked_examples.join(", "))}.`
+        : "";
+      if (lockedMsg) {
+        lockedMsg.innerHTML =
+          `Enter your <strong>First Name</strong>, <strong>DOB (DDMMYYYY)</strong>, and optional card last-4 digits below, then click <strong>Unlock &amp; Full Re-Scan</strong>.${ex}`;
+      }
+    } else if (!prof.configured && data.saved_tokens?.length) {
+      lockedAlert.classList.remove("hidden");
+      if (lockedTitle) lockedTitle.textContent = "🔑 Tip: Enter your First Name & DOB to auto-unlock bank PDFs";
+      if (lockedMsg) {
+        lockedMsg.innerHTML =
+          `Indian credit card statement PDFs (HDFC, ICICI, Axis, SBI, IDFC) are password-protected. Filling your hints below lets Gmail Auto-Sync decrypt and import them automatically.`;
+      }
+    } else {
+      lockedAlert.classList.add("hidden");
+    }
+  }
 
   if (!data.oauth_configured) {
     btn.onclick = (e) => {
@@ -2381,6 +2428,9 @@ document.addEventListener("DOMContentLoaded", () => {
   if (urlParams.get("connected")) {
     showToast(`Gmail connected: ${urlParams.get("connected")} — fetching statements in the background...`, "success");
     window.history.replaceState({}, "", window.location.pathname || "/");
+  } else if (urlParams.get("gmail_error")) {
+    showToast(`Gmail connection error: ${urlParams.get("gmail_error")}`, "error");
+    window.history.replaceState({}, "", window.location.pathname || "/");
   }
 
   // Wire up Gmail Connect button with selected journey_start month
@@ -2395,33 +2445,71 @@ document.addEventListener("DOMContentLoaded", () => {
     updateConnectHref();
   }
 
-  // Wire up manual incremental sync buttons (both top coverage banner + Connect tab)
-  const triggerIncrementalSync = async () => {
+  // Wire up manual incremental sync & full re-scan buttons
+  const triggerIncrementalSync = async (forceRescan = false) => {
     try {
+      const firstName = (
+        document.getElementById("gmail-pdf-name")?.value ||
+        document.getElementById("up-name")?.value ||
+        ""
+      ).trim();
+      const dob = (
+        document.getElementById("gmail-pdf-dob")?.value ||
+        document.getElementById("up-dob")?.value ||
+        ""
+      ).trim();
+      const cardLast4 = (
+        document.getElementById("gmail-pdf-last4")?.value ||
+        document.getElementById("up-last4")?.value ||
+        ""
+      ).trim();
       const res = await fetch("/api/gmail/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           journey_start: document.getElementById("journey-start")?.value || "",
-          first_name: document.getElementById("up-name")?.value || "",
-          dob: document.getElementById("up-dob")?.value || "",
-          card_last4: document.getElementById("up-last4")?.value || "",
+          first_name: firstName,
+          dob,
+          card_last4: cardLast4,
+          force_rescan: !!forceRescan,
         }),
       });
       if (!res.ok) {
         const err = await res.json();
-        showToast(err.detail || "Connect Gmail first in the 'Gmail & PDF Import' tab to check for new statements.", "error");
+        showToast(err.detail || "Connect Gmail first in 'Connect & Import' to sync statements.", "error");
         return;
       }
-      showToast("Checking Gmail for missing/new statements...", "info");
+      document.getElementById("sync-issue-banner")?.classList.add("hidden");
+      showToast(
+        forceRescan
+          ? "Saved PDF unlock hints & started full Gmail re-scan..."
+          : "Checking Gmail for new credit card statements...",
+        "info"
+      );
       startSyncPolling();
+      if (state.currentView === "connect") loadGmailStatus();
     } catch (err) {
       showToast("Sync request failed: " + err.message, "error");
     }
   };
 
-  document.getElementById("btn-gmail-sync")?.addEventListener("click", triggerIncrementalSync);
-  document.getElementById("btn-check-new")?.addEventListener("click", triggerIncrementalSync);
+  document.getElementById("btn-gmail-sync")?.addEventListener("click", () => triggerIncrementalSync(false));
+  document.getElementById("btn-gmail-rescan")?.addEventListener("click", () => triggerIncrementalSync(true));
+  document.getElementById("btn-check-new")?.addEventListener("click", () => triggerIncrementalSync(false));
+
+  document.getElementById("btn-sync-issue-fix")?.addEventListener("click", () => {
+    switchView("connect");
+    setTimeout(() => {
+      document.getElementById("gmail-pdf-profile-box")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      const fn = document.getElementById("gmail-pdf-name");
+      const dob = document.getElementById("gmail-pdf-dob");
+      if (fn && !fn.value) fn.focus();
+      else dob?.focus();
+    }, 150);
+  });
+  document.getElementById("btn-dismiss-sync-issue")?.addEventListener("click", () => {
+    document.getElementById("sync-issue-banner")?.classList.add("hidden");
+  });
 
   // In-browser OAuth credentials setup (no manual file dropping needed!)
   document.getElementById("btn-save-oauth")?.addEventListener("click", async () => {
@@ -2520,8 +2608,12 @@ function startSyncPolling() {
         clearInterval(state.syncPollTimer);
         state.syncPollTimer = null;
         await loadOverview();
+        if (state.currentView === "connect") {
+          loadGmailStatus();
+          loadStatementCoverage();
+        }
         if (st.stage === "done") {
-          showToast(st.message, "success");
+          showToast(st.message, st.pdfs_locked > 0 ? "error" : "success");
         } else if (st.stage === "error") {
           showToast(st.message, "error");
         }
@@ -2532,11 +2624,39 @@ function startSyncPolling() {
 
 function renderSyncBanner(st) {
   const banner = document.getElementById("sync-banner");
+  const issueBanner = document.getElementById("sync-issue-banner");
   if (!banner) return;
   if (!st || !st.running) {
     banner.classList.add("hidden");
+    if (issueBanner) {
+      const locked = Number(st?.pdfs_locked || 0);
+      if (st && st.stage === "error") {
+        issueBanner.classList.remove("hidden");
+        issueBanner.classList.add("is-error");
+        document.getElementById("sync-issue-icon").textContent = "⚠️";
+        document.getElementById("sync-issue-title").textContent = "Gmail Sync Failed";
+        document.getElementById("sync-issue-detail").textContent =
+          st.message || st.error || "Please reconnect Gmail or verify settings on Connect & Import.";
+        document.getElementById("btn-sync-issue-fix").textContent = "Open Connect & Import →";
+      } else if (st && locked > 0) {
+        issueBanner.classList.remove("hidden");
+        issueBanner.classList.remove("is-error");
+        document.getElementById("sync-issue-icon").textContent = "🔒";
+        document.getElementById("sync-issue-title").textContent =
+          `${locked} credit card PDF statement${locked === 1 ? "" : "s"} couldn't be unlocked`;
+        const examples = (st.locked_examples || []).length
+          ? ` (${st.locked_examples.slice(0, 3).join(", ")})`
+          : "";
+        document.getElementById("sync-issue-detail").textContent =
+          `Fill in your First Name & DOB (DDMMYYYY) on Connect & Import and click Unlock & Full Re-Scan${examples}.`;
+        document.getElementById("btn-sync-issue-fix").textContent = "Enter PDF Password Hints →";
+      } else {
+        issueBanner.classList.add("hidden");
+      }
+    }
     return;
   }
+  if (issueBanner) issueBanner.classList.add("hidden");
   banner.classList.remove("hidden");
   document.getElementById("sync-title").textContent =
     `Still fetching statements from ${st.account || "Gmail"}...`;
@@ -2548,7 +2668,7 @@ function renderSyncBanner(st) {
   document.getElementById("sync-progress-fill").style.width = `${pct}%`;
   document.getElementById("sync-stats").textContent =
     st.emails_total > 0
-      ? `${st.emails_scanned} / ${st.emails_total} emails · ${st.txns_inserted} new txns`
+      ? `${st.emails_scanned} / ${st.emails_total} emails · ${st.txns_inserted} new txns${st.pdfs_locked ? ` · ${st.pdfs_locked} locked` : ""}`
       : "Searching Gmail...";
 }
 

@@ -15,12 +15,14 @@ from src.points_tracker import CardPointsSnapshot, _extract_points_from_pdf
 logger = logging.getLogger("cardlens_cache")
 
 _WARM_LOCK = threading.Lock()
-_WARM_RUNNING = False
+_WARM_RUNNING_DBS: set[str] = set()
 
 
 def _connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    return sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    conn.execute("PRAGMA busy_timeout = 30000")
+    return conn
 
 
 def ensure_cache_schema(conn: sqlite3.Connection) -> None:
@@ -61,7 +63,7 @@ def compute_data_version(db_path: Path) -> str:
     """Fast fingerprint of DB transactions + card_statement PDFs for automatic cache invalidation."""
     tx_sig = "0:0"
     if db_path.exists():
-        conn = sqlite3.connect(str(db_path))
+        conn = _connect(db_path)
         try:
             row = conn.execute(
                 "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM transactions WHERE status='ACTIVE'"
@@ -150,13 +152,20 @@ def get_or_extract_pdf_points(
 
 
 def get_cached_json(db_path: Path, cache_key: str, data_version: str) -> Optional[dict[str, Any]]:
+    if not db_path.exists():
+        return None
     conn = _connect(db_path)
     try:
-        ensure_cache_schema(conn)
-        row = conn.execute(
-            "SELECT payload_json FROM analytics_cache WHERE cache_key = ? AND data_version = ?",
-            (cache_key, data_version),
-        ).fetchone()
+        try:
+            row = conn.execute(
+                "SELECT payload_json FROM analytics_cache WHERE cache_key = ? AND data_version = ?",
+                (cache_key, data_version),
+            ).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                return None
+            logger.warning("Cache read skipped due to SQLite error (%s): %s", cache_key, exc)
+            return None
         if row:
             return json.loads(row[0])
         return None
@@ -167,15 +176,18 @@ def get_cached_json(db_path: Path, cache_key: str, data_version: str) -> Optiona
 def set_cached_json(db_path: Path, cache_key: str, data_version: str, payload: dict[str, Any]) -> None:
     conn = _connect(db_path)
     try:
-        ensure_cache_schema(conn)
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO analytics_cache (cache_key, data_version, payload_json, computed_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (cache_key, data_version, json.dumps(payload), datetime.now(timezone.utc).isoformat()),
-        )
-        conn.commit()
+        try:
+            ensure_cache_schema(conn)
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO analytics_cache (cache_key, data_version, payload_json, computed_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (cache_key, data_version, json.dumps(payload), datetime.now(timezone.utc).isoformat()),
+            )
+            conn.commit()
+        except sqlite3.OperationalError as exc:
+            logger.warning("Cache write skipped due to SQLite lock (%s): %s", cache_key, exc)
     finally:
         conn.close()
 
@@ -197,15 +209,14 @@ def get_or_compute_cached(
 
 
 def warm_caches_in_background(tasks: list[tuple[str, Callable[[], dict[str, Any]]]], db_path: Path) -> bool:
-    """Spawn a single background thread to pre-compute and persist heavy dashboard caches."""
-    global _WARM_RUNNING
+    """Spawn a background thread per DB path to pre-compute and persist heavy dashboard caches."""
+    db_key = str(db_path.resolve())
     with _WARM_LOCK:
-        if _WARM_RUNNING:
+        if db_key in _WARM_RUNNING_DBS:
             return False
-        _WARM_RUNNING = True
+        _WARM_RUNNING_DBS.add(db_key)
 
     def _runner() -> None:
-        global _WARM_RUNNING
         try:
             ver = compute_data_version(db_path)
             for key, fn in tasks:
@@ -218,7 +229,7 @@ def warm_caches_in_background(tasks: list[tuple[str, Callable[[], dict[str, Any]
                     logger.warning("Cache warm failed for %s: %s", key, exc)
         finally:
             with _WARM_LOCK:
-                _WARM_RUNNING = False
+                _WARM_RUNNING_DBS.discard(db_key)
 
     threading.Thread(target=_runner, daemon=True).start()
     return True

@@ -24,8 +24,8 @@ from src.alert_parser import parse_alert_email
 from src.categorizer import MerchantCategorizer
 from src.config_loader import EmailAccountConfig, PROJECT_ROOT, build_passwords_from_profile, load_yaml
 from src.gmail_client import GmailAccountClient, get_credentials
-from src.pdf_parser import PDFDecryptionError, detect_bank_key, extract_text_from_pdf
-from src.plugin_sync import CONNECTED_ACCOUNTS, gmail_fetch_message, gmail_search
+from src.pdf_parser import PDFDecryptionError, decrypt_pdf_bytes, detect_bank_key, extract_text_from_pdf
+from src.plugin_sync import CONNECTED_ACCOUNTS, _extract_card_name_hint, gmail_fetch_message, gmail_search
 from src.points_tracker import CARD_REWARD_META
 from src.statement_parser import parse_statement_text
 from src.storage import SpendStorage
@@ -84,8 +84,8 @@ UPI_PATTERN = re.compile(r"\bupi\b|paytmqr|bharatpe|@ybl|@pty|@ok|@ibl|@axl|supe
 app = FastAPI(title="CardLens — Indian Credit Card Spend Analyzer & Optimizer", version="1.0.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-# In-memory OAuth state store: state -> {"redirect_uri": ..., "journey_start": ...}
-_oauth_states: dict[str, dict[str, str]] = {}
+# In-memory OAuth state store: state -> {"redirect_uri": ..., "journey_start": ..., "code_verifier": ...}
+_oauth_states: dict[str, dict[str, Any]] = {}
 
 
 def _get_conn() -> sqlite3.Connection:
@@ -93,7 +93,8 @@ def _get_conn() -> sqlite3.Connection:
     # Ensure schema exists
     st = SpendStorage(DB_PATH)
     st.close()
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = sqlite3.connect(str(DB_PATH), timeout=30.0)
+    conn.execute("PRAGMA busy_timeout = 30000")
     conn.row_factory = sqlite3.Row
     conn.execute(
         """
@@ -1039,7 +1040,7 @@ def _plugin_gmail_available() -> bool:
 
 
 def _load_local_profile_defaults() -> dict[str, Any]:
-    """Read optional local profile fields from secrets/config.yaml (never exposed via API)."""
+    """Read optional local profile fields from secrets/config.yaml (never exposed raw via API)."""
     cfg_path = SECRETS_DIR / "config.yaml"
     if not cfg_path.exists():
         return {}
@@ -1048,6 +1049,40 @@ def _load_local_profile_defaults() -> dict[str, Any]:
         return dict(raw.get("pdf_profile") or raw.get("profile") or {})
     except Exception:
         return {}
+
+
+def _save_local_pdf_profile(
+    first_name: str = "",
+    dob: str = "",
+    card_last4_list: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    """Persist optional PDF auto-unlock hints into local gitignored secrets/config.yaml (chmod 600)."""
+    import yaml as _yaml
+
+    cfg_path = SECRETS_DIR / "config.yaml"
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    raw: dict[str, Any] = {}
+    if cfg_path.exists():
+        try:
+            raw = _yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            raw = {}
+    existing = dict(raw.get("pdf_profile") or {})
+    if first_name.strip():
+        existing["first_name"] = first_name.strip()
+    if dob.strip():
+        existing["dob"] = dob.strip()
+    if card_last4_list:
+        cleaned = sorted({c.strip() for c in card_last4_list if c.strip()})
+        if cleaned:
+            existing["card_last4_list"] = cleaned
+    raw["pdf_profile"] = existing
+    cfg_path.write_text(_yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    try:
+        cfg_path.chmod(0o600)
+    except OSError:
+        pass
+    return _load_local_profile_defaults()
 
 
 @app.post("/api/credit-score/sync-gmail")
@@ -1372,11 +1407,23 @@ def api_gmail_status() -> dict[str, Any]:
         accounts = [r[0] for r in conn.execute("SELECT DISTINCT account_email FROM transactions WHERE account_email != ''").fetchall()]
     finally:
         conn.close()
+    prof = _load_local_profile_defaults()
+    has_dob = bool(str(prof.get("dob") or "").strip())
+    has_fn = bool(str(prof.get("first_name") or "").strip())
+    sync_st = api_sync_status()
     return {
         "oauth_configured": creds_path.exists(),
         "plugin_connected": _plugin_gmail_available(),
         "saved_tokens": tokens,
         "synced_accounts": accounts or (CONNECTED_ACCOUNTS if _plugin_gmail_available() else []),
+        "pdf_profile": {
+            "configured": has_fn and has_dob,
+            "first_name": str(prof.get("first_name") or ""),
+            "has_dob": has_dob,
+            "card_last4_list": list(prof.get("card_last4_list") or []),
+        },
+        "last_pdfs_locked": int(sync_st.get("pdfs_locked") or 0),
+        "locked_examples": list(sync_st.get("locked_examples") or []),
         "setup_hint": (
             "Drop your Google Cloud OAuth Web/Desktop credentials JSON at secrets/credentials.json "
             "to enable live 1-click Gmail OAuth sign-in for external users."
@@ -1395,6 +1442,7 @@ _sync_state: dict[str, Any] = {
     "emails_scanned": 0,
     "pdfs_parsed": 0,
     "pdfs_locked": 0,
+    "locked_examples": [],
     "txns_inserted": 0,
     "error": "",
     "started_at": "",
@@ -1407,14 +1455,74 @@ def _update_sync(**kwargs: Any) -> None:
         _sync_state.update(kwargs)
 
 
+_NON_STATEMENT_SUBJECTS = re.compile(
+    r"\b(no dues|cancellation|emi letter|limit increase|undeliverable|loan payment|closure|application|"
+    r"welcome|approved|congratulations|receipt|invoice|salary|payslip|consolidated account statement|"
+    r"demat|mutual fund|cibil|experian|equifax|crif|credit report|credit score|savings account|"
+    r"bank account statement|passbook|electricity|broadband|airtel bill|jio bill)\b",
+    re.I,
+)
+
+
+def _slugify_card_folder(card_label: str) -> str:
+    cleaned = card_label.replace(" - ", "_").replace("-", "_")
+    cleaned = re.sub(r"[^A-Za-z0-9_]+", "_", cleaned)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
+    return cleaned or "Card_Statements"
+
+
+def _archive_unlocked_statement_pdf(
+    statements_dir: Path,
+    card_label: str,
+    received_at: datetime,
+    orig_filename: str,
+    msg_id: str,
+    pdf_bytes: bytes,
+    passwords: list[str],
+) -> None:
+    """Best-effort archive unlocked credit card PDF into card_statement/ so Points & Audit work."""
+    try:
+        from pypdf import PdfReader
+
+        unlocked = decrypt_pdf_bytes(pdf_bytes, passwords)
+        if PdfReader(io.BytesIO(unlocked)).is_encrypted:
+            return
+        folder = statements_dir / _slugify_card_folder(card_label)
+        folder.mkdir(parents=True, exist_ok=True)
+        ym_prefix = received_at.strftime("%Y-%m")
+        safe_fn = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(orig_filename or "statement.pdf").name) or "statement.pdf"
+        if not safe_fn.lower().endswith(".pdf"):
+            safe_fn += ".pdf"
+        target = folder / f"{ym_prefix}_{safe_fn}"
+        if target.exists() and target.stat().st_size == len(unlocked):
+            return
+        if target.exists():
+            target = folder / f"{target.stem}_{msg_id[:6]}.pdf"
+        target.write_bytes(unlocked)
+    except Exception as exc:
+        logger.debug("Skipping statement PDF archive for %s: %s", orig_filename, exc)
+
+
 def _run_gmail_sync_worker(
     email_addr: str,
     token_path: Path,
     journey_start: str = "",
     profile: Optional[dict[str, Any]] = None,
+    force_rescan: bool = False,
 ) -> None:
-    creds_path = PROJECT_ROOT / "secrets" / "credentials.json"
-    fetch_after_iso, journey_start_iso, is_incremental = _compute_fetch_window(email_addr, journey_start)
+    creds_path = SECRETS_DIR / "credentials.json"
+    saved_prof = _load_local_profile_defaults()
+    merged_prof: dict[str, Any] = {**saved_prof}
+    for k, v in (profile or {}).items():
+        if v:
+            merged_prof[k] = v
+
+    if force_rescan:
+        fetch_after_iso = f"{journey_start[:7]}-01" if len(journey_start or "") >= 7 else "2023-04-01"
+        journey_start_iso = fetch_after_iso
+        is_incremental = False
+    else:
+        fetch_after_iso, journey_start_iso, is_incremental = _compute_fetch_window(email_addr, journey_start)
     gmail_after_str = fetch_after_iso.replace("-", "/")
     mode_label = f"incremental (after {fetch_after_iso})" if is_incremental else f"full backfill (from {fetch_after_iso})"
 
@@ -1427,6 +1535,7 @@ def _run_gmail_sync_worker(
         emails_scanned=0,
         pdfs_parsed=0,
         pdfs_locked=0,
+        locked_examples=[],
         txns_inserted=0,
         error="",
         started_at=datetime.now(timezone.utc).isoformat(),
@@ -1434,18 +1543,34 @@ def _run_gmail_sync_worker(
     )
     storage = SpendStorage(DB_PATH)
     try:
+        try:
+            storage.conn.execute("DELETE FROM transactions WHERE bank = 'Unknown Bank'")
+            storage.conn.commit()
+        except Exception:
+            pass
+
         acct = EmailAccountConfig(name=email_addr.split("@")[0], email=email_addr, token_file=token_path, sheets_owner=False)
         creds = get_credentials(acct, creds_path, interactive=False)
         client = GmailAccountClient(acct, creds)
         categorizer = MerchantCategorizer(merchant_rules=MERCHANT_RULES, storage=storage, gemini_enabled=False)
 
         queries_cfg = BANKS_CFG.get("gmail_queries", {})
-        stmt_q = f"({queries_cfg.get('statement_query', 'has:attachment filename:pdf statement')}) after:{gmail_after_str}"
+        stmt_base = (
+            queries_cfg.get("statements")
+            or queries_cfg.get("statement_query")
+            or 'has:attachment filename:pdf ("credit card" OR "sbicard" OR "onecard") ("statement" OR "e-statement")'
+        )
+        alert_base = (
+            queries_cfg.get("alerts")
+            or queries_cfg.get("alert_query")
+            or '("credit card" OR "card ending" OR "card xx") ("spent" OR "debited" OR "transaction")'
+        )
+        stmt_q = f"({stmt_base}) after:{gmail_after_str}"
         # Alerts only needed for recent window (last 45 days or after fetch_after, whichever is more recent)
         recent_cutoff = max(date.fromisoformat(fetch_after_iso), date.today() - timedelta(days=45)).strftime("%Y/%m/%d")
-        alert_q = f"({queries_cfg.get('alert_query', 'spent OR debited credit card')}) after:{recent_cutoff}"
+        alert_q = f"({alert_base}) after:{recent_cutoff}"
 
-        _update_sync(stage="searching", message=f"Searching {email_addr} for missing statements after {fetch_after_iso}...")
+        _update_sync(stage="searching", message=f"Searching {email_addr} for credit card statements after {fetch_after_iso}...")
         stmt_ids = client.search_message_ids(stmt_q, max_results=500)
         alert_ids = client.search_message_ids(alert_q, max_results=100)
         total_emails = len(stmt_ids) + len(alert_ids)
@@ -1458,6 +1583,7 @@ def _run_gmail_sync_worker(
         scanned = 0
         pdfs_parsed = 0
         pdfs_locked = 0
+        locked_examples: list[str] = []
         txns_inserted = 0
 
         for q_type, msg_ids in [("statement", stmt_ids), ("alert", alert_ids)]:
@@ -1465,26 +1591,35 @@ def _run_gmail_sync_worker(
                 scanned += 1
                 _update_sync(
                     emails_scanned=scanned,
-                    message=f"Scanning {q_type}s ({scanned}/{max(total_emails, 1)}) · {pdfs_parsed} PDFs parsed · {txns_inserted} new txns",
+                    message=f"Scanning {q_type}s ({scanned}/{max(total_emails, 1)}) · {pdfs_parsed} PDFs parsed · {pdfs_locked} locked · {txns_inserted} new txns",
                 )
-                if storage.is_email_processed(email_addr, msg_id):
+                if not force_rescan and storage.is_email_processed(email_addr, msg_id):
                     continue
 
                 email_msg = client.fetch_message(msg_id, query_type=q_type)
                 extracted_txs = []
 
                 if q_type == "statement":
+                    if not email_msg.attachments or _NON_STATEMENT_SUBJECTS.search(email_msg.subject or ""):
+                        storage.mark_email_processed(email_addr, msg_id, email_msg.subject, q_type, 0)
+                        continue
+
                     bank_key, bank_display = detect_bank_key(
                         email_msg.sender, email_msg.subject, email_msg.body_text, BANKS_CFG
                     )
+                    if bank_key == "unknown" or bank_display == "Unknown Bank":
+                        if "credit card statement" not in (email_msg.subject or "").lower():
+                            storage.mark_email_processed(email_addr, msg_id, email_msg.subject, q_type, 0)
+                            continue
+
                     att_names = " ".join(a.filename for a in email_msg.attachments)
-                    hint_text = f"{email_msg.subject} {att_names} {email_msg.body_text[:2000]}"
+                    hint_text = f"{email_msg.subject} {att_names} {email_msg.body_text[:2500]}"
                     found_last4s = re.findall(
                         r"(?:xx+|x+|\*{2,4}|ending\s*(?:in|with)?\s*|card\s*(?:no\.?|#)?\s*[:\-]?\s*)(\d{4})\b",
                         hint_text,
                         flags=re.I,
                     )
-                    prof = dict(profile or {})
+                    prof = dict(merged_prof)
                     prof["card_last4_list"] = list({*(prof.get("card_last4_list") or []), *found_last4s})
                     passwords = build_passwords_from_profile(prof, bank_key)
 
@@ -1492,9 +1627,27 @@ def _run_gmail_sync_worker(
                     for att in email_msg.attachments:
                         try:
                             pdf_text = extract_text_from_pdf(att.data, passwords, att.filename)
+                            if bank_key == "unknown":
+                                bank_key, bank_display = detect_bank_key(
+                                    email_msg.sender, email_msg.subject, pdf_text[:2500], BANKS_CFG
+                                )
+                                if bank_key == "unknown" or bank_display == "Unknown Bank":
+                                    continue
+                            card_label = _extract_card_name_hint(
+                                email_msg.subject, att.filename, bank_display, pdf_text
+                            )
+                            _archive_unlocked_statement_pdf(
+                                STATEMENTS_DIR,
+                                card_label,
+                                email_msg.received_at,
+                                att.filename,
+                                msg_id,
+                                att.data,
+                                passwords,
+                            )
                             txs = parse_statement_text(
                                 text=pdf_text,
-                                bank_display=bank_display,
+                                bank_display=card_label,
                                 message_id=msg_id,
                                 account_email=email_addr,
                                 gemini_enabled=False,
@@ -1503,22 +1656,27 @@ def _run_gmail_sync_worker(
                             pdfs_parsed += 1
                         except PDFDecryptionError:
                             pdfs_locked += 1
+                            if len(locked_examples) < 5:
+                                label = _extract_card_name_hint(email_msg.subject, att.filename, bank_display)
+                                locked_examples.append(f"{label} ({Path(att.filename or 'statement.pdf').name})")
                             all_ok = False
                             break
 
-                    if all_ok and extracted_txs:
-                        cat_map = categorizer.categorize_batch([tx.merchant_raw for tx in extracted_txs])
-                        for tx in extracted_txs:
-                            res = cat_map[tx.merchant_raw]
-                            tx.merchant_clean = res.merchant_clean
-                            tx.mcc = res.mcc
-                            tx.category = res.category
-                            tx.category_source = res.source
-                        ins, _ = storage.upsert_transactions(extracted_txs)
+                    if all_ok:
+                        if extracted_txs:
+                            cat_map = categorizer.categorize_batch([tx.merchant_raw for tx in extracted_txs])
+                            for tx in extracted_txs:
+                                res = cat_map[tx.merchant_raw]
+                                tx.merchant_clean = res.merchant_clean
+                                tx.mcc = res.mcc
+                                tx.category = res.category
+                                tx.category_source = res.source
+                            ins, _ = storage.upsert_transactions(extracted_txs)
+                            txns_inserted += ins
                         storage.mark_email_processed(email_addr, msg_id, email_msg.subject, q_type, len(extracted_txs))
-                        txns_inserted += ins
                 else:
                     extracted_txs = parse_alert_email(email_msg, BANKS_CFG)
+                    extracted_txs = [tx for tx in extracted_txs if tx.bank != "Unknown Bank"]
                     if extracted_txs:
                         cat_map = categorizer.categorize_batch([tx.merchant_raw for tx in extracted_txs])
                         for tx in extracted_txs:
@@ -1528,20 +1686,33 @@ def _run_gmail_sync_worker(
                             tx.category = res.category
                             tx.category_source = res.source
                         ins, _ = storage.upsert_transactions(extracted_txs)
-                        storage.mark_email_processed(email_addr, msg_id, email_msg.subject, q_type, len(extracted_txs))
                         txns_inserted += ins
+                    storage.mark_email_processed(email_addr, msg_id, email_msg.subject, q_type, len(extracted_txs))
 
-                _update_sync(pdfs_parsed=pdfs_parsed, pdfs_locked=pdfs_locked, txns_inserted=txns_inserted)
+                _update_sync(
+                    pdfs_parsed=pdfs_parsed,
+                    pdfs_locked=pdfs_locked,
+                    locked_examples=locked_examples,
+                    txns_inserted=txns_inserted,
+                )
 
-        _upsert_checkpoint(email_addr, journey_start_iso, date.today().isoformat())
+        if pdfs_locked == 0:
+            _upsert_checkpoint(email_addr, journey_start_iso, date.today().isoformat())
         _trigger_background_cache_warm()
+        locked_hint = (
+            f" · {pdfs_locked} PDF(s) are password-locked — enter First Name & DOB under Connect & Import and click Unlock & Full Re-Scan."
+            if pdfs_locked > 0
+            else ""
+        )
         _update_sync(
             running=False,
             stage="done",
             message=(
-                f"Sync complete for {email_addr} (up to {date.today().isoformat()}): "
-                f"{pdfs_parsed} PDFs parsed, {txns_inserted} new transactions added."
+                f"Sync complete for {email_addr}: "
+                f"{pdfs_parsed} PDFs parsed, {txns_inserted} new transactions added.{locked_hint}"
             ),
+            pdfs_locked=pdfs_locked,
+            locked_examples=locked_examples,
             finished_at=datetime.now(timezone.utc).isoformat(),
         )
     except Exception as exc:
@@ -1586,6 +1757,7 @@ class GmailSyncRequest(BaseModel):
     first_name: str = ""
     dob: str = ""
     card_last4: str = ""
+    force_rescan: bool = False
 
 
 def _run_plugin_sync_worker(journey_start: str = "", profile: Optional[dict[str, Any]] = None) -> None:
@@ -1687,20 +1859,45 @@ def _run_plugin_sync_worker(journey_start: str = "", profile: Optional[dict[str,
         storage.close()
 
 
+def _run_gmail_multi_sync_worker(
+    token_files: list[Path],
+    journey_start: str = "",
+    profile: Optional[dict[str, Any]] = None,
+    force_rescan: bool = False,
+) -> None:
+    for tok_file in token_files:
+        email_guess = tok_file.stem.replace("token_", "")
+        _run_gmail_sync_worker(
+            email_guess,
+            tok_file,
+            journey_start=journey_start,
+            profile=profile,
+            force_rescan=force_rescan,
+        )
+
+
 @app.post("/api/gmail/sync")
 def api_gmail_sync(req: GmailSyncRequest) -> dict[str, Any]:
-    tokens = sorted((PROJECT_ROOT / "secrets").glob("token_*.json")) if (PROJECT_ROOT / "secrets").exists() else []
-    creds_path = PROJECT_ROOT / "secrets" / "credentials.json"
+    tokens = sorted(SECRETS_DIR.glob("token_*.json")) if SECRETS_DIR.exists() else []
+    creds_path = SECRETS_DIR / "credentials.json"
+    last4_list = [c.strip() for c in req.card_last4.split(",") if c.strip()]
+    if req.first_name.strip() or req.dob.strip() or last4_list:
+        _save_local_pdf_profile(req.first_name, req.dob, last4_list)
     profile = {
         "first_name": req.first_name.strip(),
         "dob": req.dob.strip(),
-        "card_last4_list": [c.strip() for c in req.card_last4.split(",") if c.strip()],
+        "card_last4_list": last4_list,
     }
     if tokens and creds_path.exists():
-        tok = tokens[0]
-        email_guess = tok.stem.replace("token_", "")
-        started = _start_gmail_sync_background(email_guess, tok, journey_start=req.journey_start, profile=profile)
-        return {"started": started, "status": api_sync_status()}
+        with _sync_lock:
+            if _sync_state["running"]:
+                return {"started": False, "status": dict(_sync_state)}
+        threading.Thread(
+            target=_run_gmail_multi_sync_worker,
+            args=(tokens, req.journey_start, profile, req.force_rescan),
+            daemon=True,
+        ).start()
+        return {"started": True, "status": api_sync_status()}
     if _plugin_gmail_available():
         with _sync_lock:
             if _sync_state["running"]:
@@ -1760,7 +1957,7 @@ async def api_gmail_upload_credentials(file: UploadFile = File(...)) -> dict[str
 
 @app.get("/api/gmail/connect")
 def api_gmail_connect(request: Request, journey_start: str = Query(default="")):
-    creds_path = PROJECT_ROOT / "secrets" / "credentials.json"
+    creds_path = SECRETS_DIR / "credentials.json"
     if not creds_path.exists():
         raise HTTPException(
             status_code=400,
@@ -1774,14 +1971,31 @@ def api_gmail_connect(request: Request, journey_start: str = Query(default="")):
         scopes=["https://www.googleapis.com/auth/gmail.readonly"],
         redirect_uri=redirect_uri,
     )
-    auth_url, state = flow.authorization_url(access_type="offline", include_granted_scopes="true", prompt="consent")
-    _oauth_states[state] = {"redirect_uri": redirect_uri, "journey_start": journey_start}
+    auth_url, state = flow.authorization_url(
+        access_type="offline",
+        include_granted_scopes="true",
+        prompt="select_account consent",
+    )
+    _oauth_states[state] = {
+        "redirect_uri": redirect_uri,
+        "journey_start": journey_start,
+        "code_verifier": getattr(flow, "code_verifier", None) or "",
+    }
     return RedirectResponse(auth_url)
 
 
 @app.get("/api/gmail/callback")
-def api_gmail_callback(state: str, code: str):
-    creds_path = PROJECT_ROOT / "secrets" / "credentials.json"
+def api_gmail_callback(
+    state: str = Query(default=""),
+    code: Optional[str] = Query(default=None),
+    error: Optional[str] = Query(default=None),
+):
+    from urllib.parse import quote as _quote
+
+    if error or not code:
+        return RedirectResponse(url=f"/connect?gmail_error={_quote(error or 'Authorization cancelled')}", status_code=302)
+
+    creds_path = SECRETS_DIR / "credentials.json"
     st_info = _oauth_states.pop(state, None)
     if not st_info or not creds_path.exists():
         raise HTTPException(status_code=400, detail="Invalid or expired OAuth state.")
@@ -1790,24 +2004,34 @@ def api_gmail_callback(state: str, code: str):
     from google_auth_oauthlib.flow import Flow
     from googleapiclient.discovery import build
 
+    os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"
     flow = Flow.from_client_secrets_file(
         str(creds_path),
         scopes=["https://www.googleapis.com/auth/gmail.readonly"],
         redirect_uri=redirect_uri,
     )
-    flow.fetch_token(code=code)
+    if st_info.get("code_verifier"):
+        flow.code_verifier = st_info["code_verifier"]
+    try:
+        flow.fetch_token(code=code)
+    except Exception as exc:
+        logger.exception("Gmail OAuth token exchange failed: %s", exc)
+        return RedirectResponse(
+            url=f"/connect?gmail_error={_quote('Google token exchange failed. Please try Connect Gmail again.')}",
+            status_code=302,
+        )
     creds = flow.credentials
     svc = build("gmail", "v1", credentials=creds, cache_discovery=False)
     profile = svc.users().getProfile(userId="me").execute()
     email_addr = profile.get("emailAddress", "user")
-    safe_name = re.sub(r"[^a-zA-Z0-9]+", "_", email_addr.split("@")[0])
-    tok_path = PROJECT_ROOT / "secrets" / f"token_{safe_name}.json"
+    safe_name = re.sub(r"[^a-zA-Z0-9]+", "_", email_addr.lower()).strip("_") or "user"
+    tok_path = SECRETS_DIR / f"token_{safe_name}.json"
     tok_path.parent.mkdir(parents=True, exist_ok=True)
     tok_path.write_text(creds.to_json(), encoding="utf-8")
     tok_path.chmod(0o600)
     # Immediately kick off background statement fetching (full backfill from journey_start, or incremental if already synced!)
     _start_gmail_sync_background(email_addr, tok_path, journey_start=journey_start)
-    return RedirectResponse("/?connected=" + email_addr + "&syncing=1")
+    return RedirectResponse("/?connected=" + _quote(email_addr) + "&syncing=1", status_code=302)
 
 
 # ==============================================================================
