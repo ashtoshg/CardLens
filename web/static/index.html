@@ -17,7 +17,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261230d" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -56,6 +56,10 @@
         <button class="nav-item" data-view="audit">
           <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
           <span class="nav-text"><strong>Reward Audit</strong><small>Check shortfalls &amp; disputes</small></span>
+        </button>
+        <button class="nav-item" data-view="milestones">
+          <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg></span>
+          <span class="nav-text"><strong>Milestones &amp; Caps</strong><small>Fee waivers &amp; monthly caps</small></span>
         </button>
         <button class="nav-item" data-view="credit">
           <span class="nav-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg></span>
@@ -545,7 +549,7 @@
           <div class="table-wrap" style="max-height:55vh;overflow-y:auto;">
             <table>
               <thead>
-                <tr>
+                <tr id="bd-modal-head">
                   <th>Date</th>
                   <th>Merchant</th>
                   <th>Category</th>
@@ -584,6 +588,52 @@
           </div>
         </div>
       </div>
+
+      <!-- VIEW: MILESTONES, MONTHLY CAPS & FEE WAIVERS (Option 3: Filterable Bento) -->
+      <section id="view-milestones" class="view">
+        <!-- Tight Horizontal KPI Strip -->
+        <div class="ms-kpi-grid" id="ms-kpi-grid"></div>
+
+        <!-- Power-User Filter & Cycle Toolbar -->
+        <div class="ms-filter-bar">
+          <div class="ms-filter-group">
+            <span class="ms-filter-label">View:</span>
+            <div class="window-picker" id="ms-view-filters">
+              <button type="button" class="pill active" data-ms-filter="all" id="ms-filter-all-btn">All</button>
+              <button type="button" class="pill" data-ms-filter="action">Action Needed</button>
+              <button type="button" class="pill" data-ms-filter="paid">Paid Cards</button>
+              <button type="button" class="pill" data-ms-filter="no-ltf">Hide LTF</button>
+            </div>
+          </div>
+          <div class="ms-filter-group">
+            <span id="ms-cycle-hint" class="ms-cycle-hint hidden"></span>
+            <span class="ms-filter-label">Caps Cycle:</span>
+            <div class="window-picker" id="ms-cap-toggle">
+              <button type="button" class="pill" data-cap-offset="0">Current Cycle</button>
+              <button type="button" class="pill active" data-cap-offset="1">Last Billed Cycle</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Asymmetric 2-Column Split: Monthly Caps (Left) | Annual Waivers & Milestones (Right) -->
+        <div class="ms-bento-split">
+          <div class="ms-panel">
+            <div class="ms-panel-head">
+              <h3>Monthly Reward Caps</h3>
+              <span class="muted">10% &amp; 5% ceilings</span>
+            </div>
+            <div id="ms-caps-grid" class="ms-stack"></div>
+          </div>
+
+          <div class="ms-panel">
+            <div class="ms-panel-head">
+              <h3>Annual Fee Waivers &amp; Spend Milestones</h3>
+              <span class="muted">Click any tracker for qualifying swipes</span>
+            </div>
+            <div id="ms-cards-grid" class="ms-stack"></div>
+          </div>
+        </div>
+      </section>
 
       <!-- VIEW: CREDIT SCORE & BUREAU REPORTS -->
       <section id="view-credit" class="view">
@@ -1109,6 +1159,6 @@
     </form>
   </aside>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=20261230d"></script>
 </body>
 </html>

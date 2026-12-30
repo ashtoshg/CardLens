@@ -20,8 +20,15 @@ logging.basicConfig(
 logger = logging.getLogger("rebuild_local")
 
 
+_FOLDER_LABEL_OVERRIDES = {
+    "HSBC_Live_Plus": "HSBC - Live+",
+}
+
+
 def _folder_to_card_label(folder_name: str) -> str:
-    """Turn 'HDFC_Regalia_Gold' -> 'HDFC - Regalia Gold'."""
+    """Turn 'HDFC_Regalia_Gold' -> 'HDFC - Regalia Gold' (with clean brand overrides)."""
+    if folder_name in _FOLDER_LABEL_OVERRIDES:
+        return _FOLDER_LABEL_OVERRIDES[folder_name]
     parts = folder_name.split("_", 1)
     if len(parts) == 2:
         return f"{parts[0]} - {parts[1].replace('_', ' ')}"

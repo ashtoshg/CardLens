@@ -20,6 +20,11 @@
 
 cards:
   SBI_PhonePe_SELECT:
+    annual_fee: "₹1,499 + GST"
+    milestones:
+      - { name: "10% Utilities & PhonePe Cap", kind: "cap", period: "calendar_month", target: 15000, match: "sbi_phonepe_10pct", reward: "1,500 RP/mo max (10%)" }
+      - { name: "5% Online Cap", kind: "cap", period: "calendar_month", target: 20000, match: "sbi_online_5pct", reward: "1,000 RP/mo max (5%)" }
+      - { name: "Annual Fee Waiver", kind: "waiver", period: "anniversary_year", target: 300000, reward: "Waives ₹1,499 + GST renewal fee" }
     timing:
       statement_offset: 1
       billing_start_day: 2
@@ -50,6 +55,11 @@ cards:
           - { name: "1% Base/UPI", match: "base", rate: 0.01, cap: 1000 }
 
   HDFC_PhonePe_Ultimo:
+    annual_fee: "₹999 + GST"
+    milestones:
+      - { name: "10% PhonePe Utilities/Travel Cap", kind: "cap", period: "calendar_month", target: 10000, match: "phonepe_ultimo_10", reward: "1,000 RP/mo max (10%)" }
+      - { name: "5% Select Brands Cap", kind: "cap", period: "calendar_month", target: 10000, match: "phonepe_ultimo_5", reward: "500 RP/mo max (5%)" }
+      - { name: "Annual Fee Waiver", kind: "waiver", period: "anniversary_year", target: 200000, reward: "Waives ₹999 + GST renewal fee" }
     timing:
       statement_offset: 1
       billing_start_day: 2
@@ -69,6 +79,11 @@ cards:
           - { name: "1% Base/UPI", match: "base", rate: 0.01, cap: 500 }
 
   HDFC_Swiggy:
+    annual_fee: "₹500 + GST (or LTF)"
+    milestones:
+      - { name: "Swiggy / Instamart Cap", kind: "cap", period: "calendar_month", target: 15000, match: "swiggy", reward: "₹1,500/mo max cashback" }
+      - { name: "5% Online Shopping Cap", kind: "cap", period: "calendar_month", target: 30000, match: "online_shopping", reward: "₹1,500/mo max cashback" }
+      - { name: "Annual Fee Waiver", kind: "waiver", period: "anniversary_year", target: 200000, reward: "Waives ₹500 + GST renewal fee" }
     timing:
       statement_offset: 1
       billing_start_day: 2
@@ -108,6 +123,12 @@ cards:
           - { name: "1% Base", match: "base", rate: 0.01, cap: 500 }
 
   HDFC_Regalia_Gold:
+    annual_fee: "₹2,500 + GST"
+    milestones:
+      - { name: "Quarterly Milestone", kind: "milestone", period: "quarter", target: 150000, reward: "₹1,500 brand voucher (Myntra / Nykaa / M&S / Reliance Digital)" }
+      - { name: "Annual Fee Waiver", kind: "waiver", period: "anniversary_year", target: 400000, reward: "Waives ₹2,500 + GST renewal fee" }
+      - { name: "Annual Flight Voucher (Tier 1)", kind: "milestone", period: "anniversary_year", target: 500000, reward: "₹5,000 flight voucher" }
+      - { name: "Annual Flight Voucher (Tier 2)", kind: "milestone", period: "anniversary_year", target: 750000, reward: "+₹5,000 extra flight voucher (₹10k total)" }
     timing:
       statement_offset: 1
       billing_start_day: 2
@@ -135,6 +156,9 @@ cards:
           - { name: "Base (5 RP/₹200)", match: "base", rate: 5.0 }
 
   HDFC_Tata_Neu_Infinity:
+    annual_fee: "₹1,499 + GST (or LTF)"
+    milestones:
+      - { name: "Annual Fee Waiver", kind: "waiver", period: "anniversary_year", target: 300000, reward: "Waives ₹1,499 + GST renewal fee" }
     timing:
       statement_offset: 1
       bonus_lag: 1
@@ -168,6 +192,9 @@ cards:
           - { name: "1% Base", match: "base", rate: 0.01 }
 
   Axis_SuperMoney_RuPay:
+    annual_fee: "LTF"
+    milestones:
+      - { name: "Monthly 3% UPI QR Cap", kind: "cap", period: "calendar_month", target: 16667, match: "upi", reward: "₹500/mo max (₹100/mo w/o non-UPI spend)" }
     timing:
       statement_offset: 1
       bonus_lag: 0
@@ -185,6 +212,10 @@ cards:
           - { name: "1% Non-UPI", match: "base", rate: 0.01 }
 
   HSBC_Live_Plus:
+    annual_fee: "₹999 + GST"
+    milestones:
+      - { name: "10% Dining, Grocery, Retail & Util Cap", kind: "cap", period: "billing_cycle", cycle_start_day: 28, target: 12000, match: "hsbc_live_10pct", reward: "₹1,200/cycle max (overflow earns 0%)" }
+      - { name: "Annual Fee Waiver", kind: "waiver", period: "anniversary_year", target: 200000, reward: "Waives ₹999 + GST renewal fee" }
     timing:
       statement_offset: 0
       billing_start_day: 28
@@ -217,6 +248,9 @@ cards:
           - { name: "1.5% Base", match: "base", rate: 0.015 }
 
   IDFC_FIRST_Wealth:
+    annual_fee: "LTF"
+    milestones:
+      - { name: "Monthly 10X Spend Threshold", kind: "milestone", period: "billing_cycle", cycle_start_day: 2, target: 20000, reward: "Unlocks 10X RP above ₹20,000/cycle" }
     timing:
       statement_offset: 1
       bonus_lag: 0
@@ -288,6 +322,10 @@ cards:
           - { name: "2 RP/₹100 Domestic", match: "base", rate: 0.02 }
 
   Axis_Rewards:
+    annual_fee: "₹1,000 + GST (or LTF)"
+    milestones:
+      - { name: "10X Apparel & Dept Store Cap", kind: "cap", period: "billing_cycle", cycle_start_day: 3, target: 7000, match: "axis_rewards_10x", reward: "1,120 EDGE RP/cycle max" }
+      - { name: "Annual Fee Waiver", kind: "waiver", period: "anniversary_year", target: 200000, reward: "Waives ₹1,000 + GST renewal fee" }
     timing:
       statement_offset: 1
       billing_start_day: 3

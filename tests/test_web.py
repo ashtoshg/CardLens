@@ -546,6 +546,7 @@ def test_spa_tab_routes_serve_html():
         "/transactions",
         "/points",
         "/reward-audit",
+        "/milestones",
         "/credit-score",
         "/best-cards",
         "/connect",
@@ -565,6 +566,93 @@ def test_cold_start_cache_without_data_dir(tmp_path):
     res = get_or_compute_cached(fresh_db, "cold:test", lambda: {"empty": True})
     assert res == {"empty": True}
     assert fresh_db.exists()
+
+
+def test_milestones_and_monthly_caps_endpoint_and_settings(tmp_path):
+    from datetime import date
+    from src.models import Transaction
+    from src.storage import SpendStorage
+    from web.milestones import compute_milestones_dashboard, save_card_milestone_setting
+
+    db_file = tmp_path / "ms_test.db"
+    st = SpendStorage(db_file)
+    st.upsert_transactions(
+        [
+            Transaction(
+                tx_date=date(2026, 12, 10),
+                bank="HSBC - Live+",
+                card_last4="4102",
+                merchant_raw="ZOMATO ORDER",
+                merchant_clean="Zomato",
+                amount=10500.0,
+                tx_type="DEBIT",
+                mcc="5812",
+                category="Dining & Food Delivery",
+                category_source="test",
+                source_type="statement",
+                source_message_id="ms:1",
+                account_email="demo@example.com",
+            ),
+            Transaction(
+                tx_date=date(2026, 12, 12),
+                bank="HSBC - Live+",
+                card_last4="4102",
+                merchant_raw="JOINING FEE",
+                merchant_clean="Joining Fee",
+                amount=999.0,
+                tx_type="DEBIT",
+                mcc="5999",
+                category="Other",
+                category_source="test",
+                source_type="statement",
+                source_message_id="ms:2",
+                account_email="demo@example.com",
+            ),
+            Transaction(
+                tx_date=date(2026, 11, 20),
+                bank="HDFC - Regalia Gold",
+                card_last4="5501",
+                merchant_raw="INDIGO AIRLINES",
+                merchant_clean="IndiGo",
+                amount=160000.0,
+                tx_type="DEBIT",
+                mcc="4511",
+                category="Travel - Flights",
+                category_source="test",
+                source_type="statement",
+                source_message_id="ms:3",
+                account_email="demo@example.com",
+            ),
+        ]
+    )
+    conn = st.conn
+    dash = compute_milestones_dashboard(conn, db_file, cap_offset=0, today=date(2026, 12, 20))
+    assert dash["has_data"] is True
+
+    # HSBC Live+ 10% cap: ₹10,500 / ₹12,000 -> Near Cap (87.5%), Joining Fee excluded!
+    hsbc_cap = [c for c in dash["monthly_caps"] if c["card_key"] == "HSBC_Live_Plus"][0]
+    assert hsbc_cap["spent"] == 10500.0
+    assert hsbc_cap["status"] == "Near Cap"
+
+    # Regalia Gold Q4 milestone: ₹160,000 / ₹150,000 -> Achieved!
+    reg_card = [c for c in dash["cards"] if c["card_key"] == "HDFC_Regalia_Gold"][0]
+    q_ms = [t for t in reg_card["trackers"] if t["period"] == "quarter"][0]
+    assert q_ms["status"] == "Achieved ✓"
+
+    # Toggle HSBC Live+ to LTF & Anniversary Month = May -> Waiver updates to LTF — No Fee!
+    save_card_milestone_setting(conn, "HSBC_Live_Plus", anniversary_month=5, is_ltf=True)
+    dash2 = compute_milestones_dashboard(conn, db_file, cap_offset=0, today=date(2026, 12, 20))
+    hsbc_card2 = [c for c in dash2["cards"] if c["card_key"] == "HSBC_Live_Plus"][0]
+    assert hsbc_card2["is_ltf"] is True
+    assert hsbc_card2["anniversary_month"] == 5
+    assert hsbc_card2["trackers"][0]["status"] == "LTF — No Fee"
+    st.close()
+
+    # Live FastAPI endpoint smoke test
+    resp = client.get("/api/milestones")
+    assert resp.status_code == 200
+    assert "monthly_caps" in resp.json() and "cards" in resp.json()
+
 
 
 

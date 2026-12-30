@@ -2,6 +2,10 @@
 
 const state = {
   months: 12,
+  msCapOffset: null,
+  msFilter: "all",
+  msCapAutoSwitched: false,
+  milestonesData: null,
   overview: null,
   auditData: null,
   charts: {},
@@ -70,6 +74,7 @@ const VIEW_META = {
   transactions: ["Transactions Explorer", "Search, filter, and audit every parsed debit and refund"],
   points: ["Reward Points Tracker", "Unredeemed points parsed directly from your latest PDF statements"],
   audit: ["Reward Audit & Dispute Checker", "Verify whether banks credited your full points/cashback and draft claim emails"],
+  milestones: ["Milestones, Caps & Fee Waivers", "Track monthly 10%/5% caps, quarterly milestones, and annual renewal fee waivers"],
   credit: ["Credit Score & Bureau Reports", "Track CIBIL, Experian, CRIF High Mark & Equifax scores, hard enquiries, and utilization"],
   recommender: ["Best Cards For You", "Dynamic AI card stack & ROI optimizer grounded in your actual spend"],
   connect: ["Connect & Import", "Connect Gmail via OAuth 2.0 or drag-and-drop password-protected statement PDFs"],
@@ -82,6 +87,7 @@ const VIEW_TO_PATH = {
   transactions: "/transactions",
   points: "/points",
   audit: "/reward-audit",
+  milestones: "/milestones",
   credit: "/credit-score",
   recommender: "/best-cards",
   connect: "/connect",
@@ -95,6 +101,7 @@ const PATH_TO_VIEW = {
   "/transactions": "transactions",
   "/points": "points",
   "/reward-audit": "audit",
+  "/milestones": "milestones",
   "/credit-score": "credit",
   "/best-cards": "recommender",
   "/connect": "connect",
@@ -170,6 +177,7 @@ function switchView(viewName, { pushHistory = true } = {}) {
   if (viewName === "transactions") loadTransactions();
   if (viewName === "points") loadPoints();
   if (viewName === "audit") loadAudit();
+  if (viewName === "milestones") loadMilestones();
   if (viewName === "credit") loadCreditScore();
   if (viewName === "recommender") loadRecommendations();
   renderContextStarterChips(viewName);
@@ -919,6 +927,11 @@ function openBreakdownModal(rowIndex) {
     `<strong>Bank Credited:</strong> ${Number(r.actual_pts).toLocaleString("en-IN")} &nbsp;|&nbsp; ` +
     `<strong>Diff:</strong> ${r.diff_inr > 0 ? "+" : ""}${fmtINR(r.diff_inr)}`;
 
+  const thead = document.getElementById("bd-modal-head");
+  if (thead) {
+    thead.innerHTML =
+      `<th>Date</th><th>Merchant</th><th>Category</th><th class="num">Amount</th><th>Rule / Tier</th><th class="num">Expected</th>`;
+  }
   const list = r.tx_breakdown || [];
   const tbody = document.getElementById("bd-modal-body");
   if (!list.length) {
@@ -956,6 +969,598 @@ function openDisputeModal(rowIndex) {
   document.getElementById("btn-mailto-dispute").href =
     `mailto:${encodeURIComponent(r.support_email)}?subject=${encodeURIComponent(r.dispute_subject)}&body=${encodeURIComponent(r.dispute_body)}`;
   document.getElementById("dispute-modal").classList.remove("hidden");
+}
+
+const MS_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function msShortTierName(name) {
+  const s = String(name || "");
+  if (/fee waiver/i.test(s)) return "Fee Waiver";
+  const m = s.match(/flight.*tier\s*(\d+)/i);
+  if (m) return `Flight T${m[1]}`;
+  return s.replace(/^Annual\s+/i, "");
+}
+
+function msShortReward(reward) {
+  const s = String(reward || "");
+  if (/waives/i.test(s)) return "Fee waived";
+  const amt = s.match(/₹[\d,]+/);
+  if (amt) return `${/extra/i.test(s) ? "+" : ""}${amt[0]}`;
+  return s.slice(0, 22);
+}
+
+function msBarHtml(color, pctBar, pacePct = null) {
+  const showTick = pacePct != null && pacePct > 2 && pacePct < 98;
+  const tick = showTick
+    ? `<div class="ms-pace-tick" style="left:${Math.min(98, Math.max(2, pacePct))}%;" title="${pacePct}% of period elapsed"></div>`
+    : "";
+  return `<div class="ms-bar-track"><div class="ms-bar-clip"><div class="ms-bar-fill ${color}" style="width:${pctBar}%;"></div></div>${tick}</div>`;
+}
+
+function setMilestonesFilter(filterMode) {
+  state.msFilter = filterMode || "all";
+  document.querySelectorAll("#ms-view-filters .pill").forEach((p) => {
+    p.classList.toggle("active", p.dataset.msFilter === state.msFilter);
+  });
+  renderMilestonesView();
+}
+
+async function loadMilestones(requestedOffset = state.msCapOffset, { userInitiated = false } = {}) {
+  let capOffset = requestedOffset;
+  let autoSwitched = false;
+
+  if (capOffset === null || capOffset === undefined) {
+    // Smart default: inspect current cycle first; if ₹0 across all caps but last cycle has spend, auto-show Last Billed Cycle
+    const probeRes = await fetch("/api/milestones?cap_offset=0");
+    const probe = await probeRes.json();
+    const caps0 = probe.monthly_caps || [];
+    const hasCurrentSpend = caps0.some((c) => Number(c.spent || 0) > 0);
+    const hasPrevSpend = caps0.some((c) => Number(c.prev_spent || 0) > 0);
+    if (!hasCurrentSpend && hasPrevSpend) {
+      capOffset = 1;
+      autoSwitched = true;
+    } else {
+      capOffset = 0;
+      state.msCapOffset = 0;
+      state.msCapAutoSwitched = false;
+      state.milestonesData = probe;
+      renderMilestonesView();
+      return;
+    }
+  } else if (userInitiated) {
+    autoSwitched = false;
+  } else {
+    autoSwitched = state.msCapAutoSwitched;
+  }
+
+  state.msCapOffset = capOffset;
+  state.msCapAutoSwitched = autoSwitched;
+
+  const res = await fetch(`/api/milestones?cap_offset=${capOffset}`);
+  const data = await res.json();
+  state.milestonesData = data;
+  renderMilestonesView();
+}
+
+function renderMilestonesView() {
+  const data = state.milestonesData;
+  if (!data) return;
+
+  const capOffset = state.msCapOffset ?? 0;
+  const filterMode = state.msFilter || "all";
+  const s = data.summary || {};
+
+  document.querySelectorAll("#ms-cap-toggle .pill").forEach((p) => {
+    p.classList.toggle("active", Number(p.dataset.capOffset) === capOffset);
+  });
+  document.querySelectorAll("#ms-view-filters .pill").forEach((p) => {
+    p.classList.toggle("active", p.dataset.msFilter === filterMode);
+  });
+
+  const allBtn = document.getElementById("ms-filter-all-btn");
+  if (allBtn) {
+    allBtn.textContent = s.cards_tracked ? `All (${s.cards_tracked})` : "All";
+  }
+
+  const hintEl = document.getElementById("ms-cycle-hint");
+  if (hintEl) {
+    if (state.msCapAutoSwitched && capOffset === 1) {
+      hintEl.textContent = "Auto-showing Last Billed (Current ₹0)";
+      hintEl.classList.remove("hidden");
+    } else {
+      hintEl.classList.add("hidden");
+    }
+  }
+
+  // 1. Compact Horizontal KPI Strip
+  const kpiEl = document.getElementById("ms-kpi-grid");
+  if (kpiEl) {
+    kpiEl.innerHTML = `
+      <div class="ms-kpi-card">
+        <div>
+          <div class="ms-kpi-label">Cards Tracked</div>
+          <div class="ms-kpi-sub">${s.total_trackers || 0} active rules</div>
+        </div>
+        <div class="ms-kpi-value">${s.cards_tracked || 0}</div>
+      </div>
+      <div class="ms-kpi-card">
+        <div>
+          <div class="ms-kpi-label">Achieved / Waived</div>
+          <div class="ms-kpi-sub">Current cycle/year</div>
+        </div>
+        <div class="ms-kpi-value" style="color:var(--success,#10b981);">${s.milestones_achieved || 0}</div>
+      </div>
+      <div class="ms-kpi-card">
+        <div>
+          <div class="ms-kpi-label">Fee Waivers Behind</div>
+          <div class="ms-kpi-sub">Paid cards below pace</div>
+        </div>
+        <div class="ms-kpi-value" style="color:${(s.waivers_at_risk || 0) > 0 ? "var(--warning,#f59e0b)" : "var(--success,#10b981)"};">${s.waivers_at_risk || 0}</div>
+      </div>
+      <div class="ms-kpi-card">
+        <div>
+          <div class="ms-kpi-label">Monthly Caps ≥80%</div>
+          <div class="ms-kpi-sub">${capOffset === 0 ? "Current cycle" : "Last billed cycle"}</div>
+        </div>
+        <div class="ms-kpi-value" style="color:${(s.caps_near_limit || 0) > 0 ? "var(--danger,#ef4444)" : "var(--primary)"};">${s.caps_near_limit || 0}</div>
+      </div>`;
+  }
+
+  const matchesFilter = ({ isAction, isPaid, isLtf }) => {
+    if (filterMode === "action") return isAction;
+    if (filterMode === "paid") return isPaid;
+    if (filterMode === "no-ltf") return !isLtf;
+    return true;
+  };
+
+  // 2. Left Panel: Monthly Reward Caps (grouped by card, zero duplicate boxes!)
+  const capsEl = document.getElementById("ms-caps-grid");
+  if (capsEl) {
+    const rawCaps = data.monthly_caps || [];
+    if (!rawCaps.length) {
+      capsEl.innerHTML = `<p class="muted">No monthly reward cap rules matched your imported cards yet.</p>`;
+    } else {
+      const groupedMap = new Map();
+      rawCaps.forEach((cap, origIdx) => {
+        if (!groupedMap.has(cap.card_key)) {
+          groupedMap.set(cap.card_key, {
+            card_key: cap.card_key,
+            card: cap.card,
+            is_ltf: Boolean(cap.is_ltf),
+            caps: [],
+          });
+        }
+        groupedMap.get(cap.card_key).caps.push({ ...cap, _origIdx: origIdx });
+      });
+
+      const groups = Array.from(groupedMap.values()).map((g) => {
+        const maxPct = Math.max(...g.caps.map((c) => Number(c.pct || 0)));
+        const hasRed = g.caps.some((c) => c.color === "red");
+        const hasAmber = g.caps.some((c) => c.color === "amber");
+        const totalSpent = g.caps.reduce((acc, c) => acc + Number(c.spent || 0), 0);
+        const totalPrev = g.caps.reduce((acc, c) => acc + Number(c.prev_spent || 0), 0);
+        return {
+          ...g,
+          maxPct,
+          hasRed,
+          hasAmber,
+          isAction: hasRed || hasAmber,
+          isPaid: !g.is_ltf,
+          isLtf: g.is_ltf,
+          totalSpent,
+          totalPrev,
+        };
+      });
+
+      groups.sort((a, b) => {
+        if (a.hasRed !== b.hasRed) return a.hasRed ? -1 : 1;
+        if (a.hasAmber !== b.hasAmber) return a.hasAmber ? -1 : 1;
+        if (b.maxPct !== a.maxPct) return b.maxPct - a.maxPct;
+        return b.totalPrev - a.totalPrev;
+      });
+
+      const visibleGroups = groups.filter(matchesFilter);
+      const allZeroInView = visibleGroups.length > 0 && visibleGroups.every((g) => g.totalSpent === 0);
+
+      const renderCapGroup = (g) => {
+        const urgencyCls = g.hasRed ? "critical" : g.hasAmber ? "urgent" : "";
+        // Ultra-compact row when ALL caps on this card have ₹0 spend
+        if (g.totalSpent === 0) {
+          if (g.caps.length === 1) {
+            const c = g.caps[0];
+            const prevTxt =
+              capOffset === 0 && c.prev_spent > 0
+                ? ` · Last: ${fmtCompactINR(c.prev_spent)}`
+                : "";
+            return `
+            <div class="ms-bento-item ms-clickable" role="button" tabindex="0" onclick="openMilestoneBreakdown('cap', ${c._origIdx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMilestoneBreakdown('cap', ${c._origIdx});}">
+              <div class="ms-item-head">
+                <div>
+                  <div class="ms-card-title">${escapeHtml(g.card)}</div>
+                  <div class="ms-card-sub">${escapeHtml(c.window_label)} · ${escapeHtml(c.name)}</div>
+                </div>
+                <span class="badge badge-green">0% Used</span>
+              </div>
+              <div class="ms-item-meta">
+                <span><strong>₹0</strong> / ${fmtINR(c.target)} (0%)${prevTxt}</span>
+                <span class="ms-drill-hint">Details →</span>
+              </div>
+            </div>`;
+          }
+          const winLabel = g.caps[0].window_label;
+          const chips = g.caps
+            .map((c) => {
+              const shortCap = c.name.replace(/\s*Cap$/i, "");
+              return `<button type="button" class="ms-zero-chip" onclick="openMilestoneBreakdown('cap', ${c._origIdx})">${escapeHtml(shortCap)}: ₹0 / ${fmtCompactINR(c.target)}</button>`;
+            })
+            .join("");
+          return `
+          <div class="ms-bento-item">
+            <div class="ms-item-head">
+              <div>
+                <div class="ms-card-title">${escapeHtml(g.card)}</div>
+                <div class="ms-card-sub">${escapeHtml(winLabel)} · ${g.caps.length} monthly caps</div>
+              </div>
+              <span class="badge badge-green">0% Used</span>
+            </div>
+            <div class="ms-zero-chips">${chips}</div>
+          </div>`;
+        }
+
+        // Single active cap on card
+        if (g.caps.length === 1) {
+          const c = g.caps[0];
+          const drillText = c.tx_count > 0 ? `View ${c.tx_count} txns →` : "Details →";
+          return `
+          <div class="ms-bento-item ${urgencyCls} ms-clickable" role="button" tabindex="0" onclick="openMilestoneBreakdown('cap', ${c._origIdx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMilestoneBreakdown('cap', ${c._origIdx});}">
+            <div class="ms-item-head">
+              <div>
+                <div class="ms-card-title">${escapeHtml(g.card)}</div>
+                <div class="ms-card-sub">${escapeHtml(c.name)} · ${escapeHtml(c.window_label)}</div>
+              </div>
+              <span class="badge badge-${c.color}">${escapeHtml(c.status)}</span>
+            </div>
+            ${msBarHtml(c.color, c.pct_bar)}
+            <div class="ms-item-meta">
+              <span><strong>${fmtINR(c.spent)}</strong> / ${fmtINR(c.target)} (${c.pct}%)</span>
+              <span>${c.remaining > 0 ? `${fmtINR(c.remaining)} left` : "Cap reached"}</span>
+            </div>
+            <div class="ms-item-meta">
+              <span>${escapeHtml(c.reward)}</span>
+              <span class="ms-drill-hint">${drillText}</span>
+            </div>
+          </div>`;
+        }
+
+        // Grouped multi-cap card (e.g. SBI PhonePe SELECT, HDFC PhonePe Ultimo)
+        const topBadgeColor = g.hasRed ? "red" : g.hasAmber ? "amber" : "green";
+        const topBadgeText = g.hasRed ? "Cap Hit" : g.hasAmber ? "Near Cap" : "Headroom Open";
+        const winLabel = g.caps[0].window_label;
+        const subRows = g.caps
+          .map((c) => {
+            const drillText = c.tx_count > 0 ? `View ${c.tx_count} txns →` : "Details →";
+            return `
+            <div class="ms-sub-rule ms-clickable" role="button" tabindex="0" onclick="openMilestoneBreakdown('cap', ${c._origIdx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMilestoneBreakdown('cap', ${c._origIdx});}">
+              <div class="ms-item-meta">
+                <span>${escapeHtml(c.name)}</span>
+                <strong>${c.pct}%</strong>
+              </div>
+              ${msBarHtml(c.color, c.pct_bar)}
+              <div class="ms-item-meta">
+                <span><strong>${fmtINR(c.spent)}</strong> / ${fmtINR(c.target)}</span>
+                <span class="ms-drill-hint">${drillText}</span>
+              </div>
+            </div>`;
+          })
+          .join("");
+
+        return `
+        <div class="ms-bento-item ${urgencyCls}">
+          <div class="ms-item-head">
+            <div>
+              <div class="ms-card-title">${escapeHtml(g.card)}</div>
+              <div class="ms-card-sub">${escapeHtml(winLabel)} · ${g.caps.length} active caps</div>
+            </div>
+            <span class="badge badge-${topBadgeColor}">${topBadgeText}</span>
+          </div>
+          ${subRows}
+        </div>`;
+      };
+
+      if (!visibleGroups.length) {
+        capsEl.innerHTML = `<div class="ms-empty-cycle"><strong>No monthly caps match "${escapeHtml(filterMode)}"</strong><span class="muted">Try switching the View filter above to All.</span></div>`;
+      } else if (capOffset === 0 && allZeroInView) {
+        const hasAnyPrev = groups.some((g) => g.totalPrev > 0);
+        capsEl.innerHTML = `
+          <div class="ms-empty-cycle">
+            <strong style="font-size:13.5px;">₹0 Spend Recorded in Current Cycle</strong>
+            <div class="muted">${hasAnyPrev ? "Statements arrive at cycle end — switch to Last Billed Cycle to see your recent cap utilization." : "Import your latest monthly statements to track live cap usage."}</div>
+            ${hasAnyPrev ? `<button type="button" class="btn btn-primary btn-sm" onclick="loadMilestones(1, { userInitiated: true })">Switch to Last Billed Cycle →</button>` : ""}
+          </div>
+          <details class="ms-empty-details">
+            <summary>Show all ${visibleGroups.length} cards at 0% in Current Cycle</summary>
+            <div class="ms-stack">${visibleGroups.map(renderCapGroup).join("")}</div>
+          </details>`;
+      } else {
+        capsEl.innerHTML = visibleGroups.map(renderCapGroup).join("");
+      }
+    }
+  }
+
+  // 3. Right Panel: Annual Fee Waivers & Spend Milestones
+  const cardsEl = document.getElementById("ms-cards-grid");
+  if (cardsEl) {
+    const rawCards = data.cards || [];
+    if (!rawCards.length) {
+      cardsEl.innerHTML = `<p class="muted">Upload statement PDFs or try Demo Mode to track annual fee waivers &amp; quarterly/annual milestones.</p>`;
+    } else {
+      const enriched = rawCards.map((card, cIdx) => {
+        const trackers = (card.trackers || []).map((t, tIdx) => ({ ...t, _tIdx: tIdx }));
+        const hasRed = trackers.some((t) => t.color === "red");
+        const hasAmber = trackers.some((t) => t.color === "amber");
+        const hasNonWaiver = trackers.some((t) => t.kind !== "waiver");
+        return {
+          ...card,
+          _cIdx: cIdx,
+          trackers,
+          hasRed,
+          hasAmber,
+          isAction: hasRed || hasAmber,
+          isPaid: !card.is_ltf,
+          isLtf: Boolean(card.is_ltf),
+          isCompactLtf: Boolean(card.is_ltf) && !hasNonWaiver && trackers.length === 1,
+        };
+      });
+
+      const visibleCards = enriched.filter(matchesFilter);
+      if (!visibleCards.length) {
+        cardsEl.innerHTML = `<div class="ms-empty-cycle"><strong>No cards match this filter</strong><span class="muted">Switch View back to All to inspect all tracked waivers &amp; milestones.</span></div>`;
+        return;
+      }
+
+      const primaryCards = visibleCards.filter((c) => !c.isCompactLtf);
+      const ltfCards = visibleCards.filter((c) => c.isCompactLtf);
+
+      const renderCardControls = (card) => {
+        const monthOpts = MS_MONTHS.map(
+          (m, i) => `<option value="${i + 1}" ${card.anniversary_month === i + 1 ? "selected" : ""}>Anniv: ${m}</option>`
+        ).join("");
+        return `
+          <div class="ms-card-controls" onclick="event.stopPropagation()">
+            <select class="ms-ann-select" title="Card anniversary / renewal month" onchange="updateMilestoneSetting('${escapeHtml(card.card_key)}', { anniversary_month: Number(this.value) })">
+              ${monthOpts}
+            </select>
+            <button type="button" class="ms-ltf-btn ${card.is_ltf ? "is-ltf" : ""}" title="Toggle Lifetime Free vs Paid card" onclick="updateMilestoneSetting('${escapeHtml(card.card_key)}', { is_ltf: ${!card.is_ltf} })">
+              ${card.is_ltf ? "✓ LTF" : "Paid Card"}
+            </button>
+          </div>`;
+      };
+
+      const renderPrimaryCard = (card) => {
+        const urgencyCls = card.hasRed ? "critical" : card.hasAmber ? "urgent" : "";
+        const annualTrackers = card.trackers.filter((t) => t.period === "anniversary_year");
+        const otherTrackers = card.trackers.filter((t) => t.period !== "anniversary_year");
+        const primaryAnnual = annualTrackers[0] || card.trackers[0];
+        const daysText = primaryAnnual.days_left > 0 ? `${primaryAnnual.days_left}d left` : "Ends today";
+        const headerSub =
+          primaryAnnual.period === "anniversary_year"
+            ? `${primaryAnnual.window_label} · ${daysText} (${Math.round(primaryAnnual.pace_pct)}% yr)`
+            : `${primaryAnnual.window_label} · ${daysText}`;
+
+        // Single-tracker card (e.g. HSBC Live+, HDFC PhonePe Ultimo, SBI PhonePe SELECT, IDFC Wealth)
+        if (card.trackers.length === 1) {
+          const t = card.trackers[0];
+          const drillText = t.tx_count > 0 ? `View ${t.tx_count} txns →` : "Details →";
+          const paceTick = t.period === "anniversary_year" ? t.pace_pct : null;
+          return `
+          <div class="ms-bento-item ${urgencyCls} ms-clickable" role="button" tabindex="0" onclick="openMilestoneBreakdown('card', ${card._cIdx}, ${t._tIdx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMilestoneBreakdown('card', ${card._cIdx}, ${t._tIdx});}">
+            <div class="ms-item-head">
+              <div>
+                <div class="ms-card-title">${escapeHtml(card.card)} <span class="ms-card-fee">· ${escapeHtml(card.annual_fee)}</span></div>
+                <div class="ms-card-sub">${escapeHtml(t.name)} · ${escapeHtml(headerSub)}</div>
+              </div>
+              <div class="ms-card-controls" onclick="event.stopPropagation()">
+                <span class="badge badge-${t.color}">${escapeHtml(t.status)}</span>
+                ${renderCardControls(card)}
+              </div>
+            </div>
+            ${msBarHtml(t.color, t.pct_bar, paceTick)}
+            <div class="ms-item-meta">
+              <span><strong>${fmtINR(t.spent)}</strong> / ${fmtINR(t.target)} (${t.pct}%)${t.remaining > 0 ? ` · ${fmtINR(t.remaining)} left` : " · Target hit"}</span>
+              <span class="ms-drill-hint">${drillText}</span>
+            </div>
+          </div>`;
+        }
+
+        // Multi-tracker card (e.g. HDFC Regalia Gold: Quarterly sub-rule + 3-tier compact annual bento!)
+        const otherHtml = otherTrackers
+          .map((t) => {
+            const dTxt = t.days_left > 0 ? `${t.days_left}d left` : "Ends today";
+            const drillText = t.tx_count > 0 ? `View ${t.tx_count} txns →` : "Details →";
+            return `
+            <div class="ms-sub-rule ms-clickable" role="button" tabindex="0" onclick="openMilestoneBreakdown('card', ${card._cIdx}, ${t._tIdx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMilestoneBreakdown('card', ${card._cIdx}, ${t._tIdx});}">
+              <div class="ms-item-meta">
+                <strong>${escapeHtml(t.name)} (${escapeHtml(t.window_label)} · ${dTxt})</strong>
+                <span class="badge badge-${t.color}">${escapeHtml(t.status)} · ${t.pct}%</span>
+              </div>
+              ${msBarHtml(t.color, t.pct_bar)}
+              <div class="ms-item-meta">
+                <span><strong>${fmtINR(t.spent)}</strong> / ${fmtINR(t.target)}${t.remaining > 0 ? ` · ${fmtINR(t.remaining)} → ${escapeHtml(msShortReward(t.reward))}` : ""}</span>
+                <span class="ms-drill-hint">${drillText}</span>
+              </div>
+            </div>`;
+          })
+          .join("");
+
+        let annualHtml = "";
+        if (annualTrackers.length >= 2) {
+          const chips = annualTrackers
+            .map((t) => {
+              const pctColor =
+                t.color === "red"
+                  ? "color:var(--danger,#ef4444);"
+                  : t.color === "amber"
+                  ? "color:var(--warning,#f59e0b);"
+                  : t.color === "green"
+                  ? "color:var(--success,#10b981);"
+                  : "";
+              const subNote =
+                t.kind === "waiver"
+                  ? `${fmtCompactINR(t.spent)} / ${fmtCompactINR(t.target)} · ${t.status.replace(/\s*✓/, "")}`
+                  : `${fmtCompactINR(t.spent)} / ${fmtCompactINR(t.target)} · ${msShortReward(t.reward)}`;
+              return `
+              <div class="ms-tier-chip ms-clickable" role="button" tabindex="0" title="${escapeHtml(t.name)} — ${escapeHtml(t.reward)}" onclick="openMilestoneBreakdown('card', ${card._cIdx}, ${t._tIdx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMilestoneBreakdown('card', ${card._cIdx}, ${t._tIdx});}">
+                <div class="ms-item-meta">
+                  <strong>${escapeHtml(msShortTierName(t.name))}</strong>
+                  <span style="font-weight:700;${pctColor}">${t.pct}%</span>
+                </div>
+                ${msBarHtml(t.color, t.pct_bar, t.pace_pct)}
+                <div class="ms-tier-sub">${escapeHtml(subNote)}</div>
+              </div>`;
+            })
+            .join("");
+          const refAnnual = annualTrackers[0];
+          annualHtml = `
+            <div class="ms-tiers-grid">${chips}</div>
+            <div class="ms-item-meta">
+              <span>Annual spend: <strong>${fmtINR(refAnnual.spent)}</strong></span>
+              <span class="ms-drill-hint ms-clickable" role="button" tabindex="0" onclick="openMilestoneBreakdown('card', ${card._cIdx}, ${refAnnual._tIdx})">View ${refAnnual.tx_count} annual txns →</span>
+            </div>`;
+        } else if (annualTrackers.length === 1) {
+          const t = annualTrackers[0];
+          const drillText = t.tx_count > 0 ? `View ${t.tx_count} txns →` : "Details →";
+          annualHtml = `
+            <div class="ms-sub-rule ms-clickable" role="button" tabindex="0" onclick="openMilestoneBreakdown('card', ${card._cIdx}, ${t._tIdx})">
+              <div class="ms-item-meta">
+                <strong>${escapeHtml(t.name)}</strong>
+                <span class="badge badge-${t.color}">${escapeHtml(t.status)} · ${t.pct}%</span>
+              </div>
+              ${msBarHtml(t.color, t.pct_bar, t.pace_pct)}
+              <div class="ms-item-meta">
+                <span><strong>${fmtINR(t.spent)}</strong> / ${fmtINR(t.target)}</span>
+                <span class="ms-drill-hint">${drillText}</span>
+              </div>
+            </div>`;
+        }
+
+        return `
+        <div class="ms-bento-item ${urgencyCls}">
+          <div class="ms-item-head">
+            <div>
+              <div class="ms-card-title">${escapeHtml(card.card)} <span class="ms-card-fee">· ${escapeHtml(card.annual_fee)}</span></div>
+              <div class="ms-card-sub">${escapeHtml(headerSub)}</div>
+            </div>
+            ${renderCardControls(card)}
+          </div>
+          ${otherHtml}
+          ${annualHtml}
+        </div>`;
+      };
+
+      const renderCompactLtfCard = (card) => {
+        const t = card.trackers[0];
+        const drillText = t.tx_count > 0 ? `${t.tx_count} txns →` : "Details →";
+        return `
+        <div class="ms-bento-item ms-clickable" role="button" tabindex="0" onclick="openMilestoneBreakdown('card', ${card._cIdx}, ${t._tIdx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMilestoneBreakdown('card', ${card._cIdx}, ${t._tIdx});}">
+          <div class="ms-item-head">
+            <div class="ms-card-title">${escapeHtml(card.card)}</div>
+            ${renderCardControls(card)}
+          </div>
+          ${msBarHtml("slate", t.pct_bar)}
+          <div class="ms-item-meta">
+            <span><strong>${fmtINR(t.spent)}</strong> / ${fmtCompactINR(t.target)} (${t.pct}%)</span>
+            <span class="ms-drill-hint">${drillText}</span>
+          </div>
+        </div>`;
+      };
+
+      let outHtml = primaryCards.map(renderPrimaryCard).join("");
+      if (ltfCards.length) {
+        outHtml += `<div class="ms-ltf-divider">Lifetime Free (LTF) Cards — No Annual Fee</div>`;
+        outHtml += `<div class="ms-ltf-2col">${ltfCards.map(renderCompactLtfCard).join("")}</div>`;
+      }
+      cardsEl.innerHTML = outHtml;
+    }
+  }
+}
+
+function openMilestoneBreakdown(source, idx1, idx2 = 0) {
+  const data = state.milestonesData;
+  if (!data) return;
+  const item =
+    source === "cap"
+      ? data.monthly_caps?.[idx1]
+      : data.cards?.[idx1]?.trackers?.[idx2];
+  if (!item) return;
+
+  document.getElementById("bd-modal-title").textContent = `${item.card} — ${item.name}`;
+  document.getElementById("bd-modal-policy").textContent =
+    `${item.window_label} (${item.window_start} → ${item.window_end}) · ${item.reward}`;
+
+  const pdfLink = document.getElementById("bd-modal-pdf-link");
+  if (pdfLink) pdfLink.classList.add("hidden");
+
+  const remText = item.remaining > 0 ? `${fmtINR(item.remaining)} remaining` : "Target reached ✓";
+  const prevTip =
+    item.kind === "cap" && item.tx_count === 0 && item.prev_spent > 0
+      ? `<div style="margin-top:6px;">💡 Last billed cycle (${escapeHtml(item.prev_label)}) had <strong>${fmtINR(item.prev_spent)}</strong> eligible spend — switch to <strong>Last Billed Cycle</strong> to inspect those transactions.</div>`
+      : "";
+
+  document.getElementById("bd-modal-summary").innerHTML =
+    `<strong>Eligible Spend:</strong> ${fmtINR(item.spent)} / ${fmtINR(item.target)} (${item.pct}%) &nbsp;|&nbsp; ` +
+    `<strong>${escapeHtml(remText)}</strong> &nbsp;|&nbsp; ` +
+    `<strong>Transactions:</strong> ${item.tx_count} &nbsp;|&nbsp; ` +
+    `<span class="badge badge-${item.color}">${escapeHtml(item.status)}</span>${prevTip}`;
+
+  const thead = document.getElementById("bd-modal-head");
+  if (thead) {
+    thead.innerHTML =
+      `<th>Date</th><th>Merchant</th><th>Category</th><th class="num">Amount</th><th>Counted</th>`;
+  }
+
+  const list = item.transactions || [];
+  const tbody = document.getElementById("bd-modal-body");
+  if (!list.length) {
+    const hint =
+      item.kind === "cap"
+        ? "No eligible transactions recorded in this cycle window yet. Try switching to 'Last Billed Cycle' for recent statement data."
+        : "No eligible transactions recorded in this window yet.";
+    tbody.innerHTML = `<tr><td colspan="5" class="muted">${hint}</td></tr>`;
+  } else {
+    tbody.innerHTML = list
+      .map((t) => {
+        const isRefund = Number(t.amount) < 0;
+        const amtText = isRefund ? `-${fmtINR(Math.abs(t.amount))}` : fmtINR(t.amount);
+        const amtStyle = isRefund ? "color:var(--success,#059669);font-weight:600;" : "font-weight:600;";
+        const badgeHtml = isRefund
+          ? `<span class="badge badge-blue">Refund Credit</span>`
+          : `<span class="badge badge-green">Eligible</span>`;
+        return `
+        <tr>
+          <td>${escapeHtml(t.date)}</td>
+          <td><strong>${escapeHtml(t.merchant)}</strong></td>
+          <td><span class="badge badge-slate">${escapeHtml(t.category)}</span></td>
+          <td class="num" style="${amtStyle}">${amtText}</td>
+          <td>${badgeHtml}</td>
+        </tr>`;
+      })
+      .join("");
+  }
+  document.getElementById("breakdown-modal").classList.remove("hidden");
+}
+
+async function updateMilestoneSetting(cardKey, patch) {
+  const res = await fetch("/api/milestones/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ card_key: cardKey, ...patch }),
+  });
+  if (!res.ok) {
+    showToast("Could not save card milestone setting.", "error");
+    return;
+  }
+  showToast("Saved card anniversary / fee setting locally!", "success");
+  await loadMilestones(state.msCapOffset);
 }
 
 async function loadCreditScore() {
@@ -1725,6 +2330,12 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("audit-status-filter")?.addEventListener("change", renderAuditTable);
   document.getElementById("audit-card-filter")?.addEventListener("change", renderAuditTable);
   document.getElementById("btn-refresh-audit")?.addEventListener("click", () => loadAudit(true));
+  document.querySelectorAll("#ms-cap-toggle .pill").forEach((p) => {
+    p.addEventListener("click", () => loadMilestones(Number(p.dataset.capOffset || 0), { userInitiated: true }));
+  });
+  document.querySelectorAll("#ms-view-filters .pill").forEach((p) => {
+    p.addEventListener("click", () => setMilestonesFilter(p.dataset.msFilter || "all"));
+  });
   document.getElementById("btn-close-modal")?.addEventListener("click", () => {
     document.getElementById("dispute-modal")?.classList.add("hidden");
   });
@@ -2040,6 +2651,10 @@ const TAB_STARTER_PROMPTS = {
     ["🛡️ Summarize audit status", "Summarize my reward audit results, any shortfalls, and how to prevent missed rewards going forward."],
     ["💸 Where am I leaking rewards?", "Where am I leaking the most credit card rewards based on my spending?"],
   ],
+  milestones: [
+    ["🏆 Which milestones to chase?", "Looking at my current card spend and renewal timelines, which milestones or annual fee waivers are worth chasing and which should I skip or close?"],
+    ["⚡ Monthly cap routing", "How should I split my dining, grocery, utility, and online spend each month so I never spill over my 10% and 5% monthly caps?"],
+  ],
   credit: [
     ["📈 Am I safe to apply?", "Based on my credit scores and hard enquiries, am I safe to apply for a new card or upgrade right now?"],
     ["🧹 Impact of closing cards", "If I close redundant low-spend cards, how will it affect my credit utilization and average card age?"],
@@ -2280,7 +2895,11 @@ function initAiAdvisor() {
   document.getElementById("btn-close-ai-drawer")?.addEventListener("click", closeAiDrawer);
   document.getElementById("ai-drawer-backdrop")?.addEventListener("click", closeAiDrawer);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeAiDrawer();
+    if (e.key === "Escape") {
+      closeAiDrawer();
+      document.getElementById("breakdown-modal")?.classList.add("hidden");
+      document.getElementById("dispute-modal")?.classList.add("hidden");
+    }
   });
 
   document.getElementById("btn-ai-toggle-settings")?.addEventListener("click", () => {

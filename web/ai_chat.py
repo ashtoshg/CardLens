@@ -26,17 +26,23 @@ logger = logging.getLogger("cardlens_ai")
 
 DEFAULT_PROVIDER = "gemini"
 DEFAULT_MODELS: dict[str, str] = {
-    "gemini": "gemini-4-hydrogen",
+    "gemini": "gemini-3.5-flash-lite",
     "ollama": "llama3.2",
     "openai": "gpt-4o-mini",
 }
+_GEMINI_FALLBACK_CHAIN: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-4-helium",
+    "gemini-3.1-flash-lite",
+)
 PROVIDER_MODEL_OPTIONS: dict[str, list[dict[str, str]]] = {
     "gemini": [
-        {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen (Recommended — fast & balanced)"},
-        {"id": "gemini-4-neon", "label": "Gemini 4 Neon (Frontier intelligence & fast reasoning)"},
-        {"id": "gemini-4-carbon", "label": "Gemini 4 Carbon (Strongest deep reasoning & auditing)"},
-        {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite (Fastest & lowest cost)"},
+        {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite (Recommended — fast & Free-Tier friendly)"},
+        {"id": "gemini-4-helium", "label": "Gemini 4 Helium (Balanced reasoning & Free-Tier friendly)"},
         {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash-Lite (Ultra-lightweight)"},
+        {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen (Fast & balanced)"},
+        {"id": "gemini-4-neon", "label": "Gemini 4 Neon (Frontier intelligence — paid tier)"},
+        {"id": "gemini-4-carbon", "label": "Gemini 4 Carbon (Deep reasoning — paid tier)"},
     ],
     "ollama": [
         {"id": "llama3.2", "label": "Llama 3.2 (Local / Offline)"},
@@ -588,19 +594,50 @@ def _chat_gemini(
     if not steps:
         raise ValueError("Message cannot be empty.")
 
-    client = genai.Client(
-        api_key=api_key,
-        http_options=types.HttpOptions(timeout=60000),
-    )
-    interaction = client.interactions.create(
-        model=model,
-        input=steps,
-        system_instruction=system_instruction,
-        store=False,
-    )
+    http_kw: dict[str, Any] = {"timeout": 45000}
+    if hasattr(types, "HttpRetryOptions"):
+        http_kw["retry_options"] = types.HttpRetryOptions(attempts=1)
+    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(**http_kw))
+
+    candidates = [model, *[m for m in _GEMINI_FALLBACK_CHAIN if m != model]]
+    interaction = None
+    used_model = model
+    last_err: Optional[Exception] = None
+    fallback_note = ""
+
+    for idx, cand in enumerate(candidates):
+        try:
+            interaction = client.interactions.create(
+                model=cand,
+                input=steps,
+                system_instruction=system_instruction,
+                store=False,
+            )
+            used_model = cand
+            if idx > 0 and last_err is not None:
+                fallback_note = f"Auto-switched from `{model}` (quota/unavailable) → `{cand}`."
+            break
+        except Exception as exc:
+            last_err = exc
+            err_low = str(exc).lower()
+            is_retryable_model_err = any(
+                tok in err_low
+                for tok in ("429", "rate limit", "quota", "404", "not found", "no longer available", "503", "high demand", "timed out", "timeout")
+            )
+            if not is_retryable_model_err or idx == len(candidates) - 1:
+                if "429" in err_low or "rate limit" in err_low or "quota" in err_low:
+                    raise RuntimeError(
+                        f"Gemini rate limit / Free Tier quota exceeded on {cand}. "
+                        "Switch to `gemini-3.5-flash-lite` or `gemini-4-helium` in ⚙️ Model & Key, or try again in a minute."
+                    ) from exc
+                raise RuntimeError(f"Gemini error ({cand}): {str(exc)[:220]}") from exc
+            logger.info("Gemini model %s unavailable (%s); trying fallback %s", cand, str(exc)[:100], candidates[idx + 1])
+
+    if interaction is None:
+        raise RuntimeError(f"Gemini request failed: {last_err}")
+
     reply = (getattr(interaction, "output_text", None) or "").strip()
     if not reply:
-        # Fallback extraction from interaction.steps if output_text is empty
         parts: list[str] = []
         for step in getattr(interaction, "steps", None) or []:
             if getattr(step, "type", "") == "model_output":
@@ -609,12 +646,15 @@ def _chat_gemini(
                         parts.append(item.text)
         reply = "\n".join(parts).strip()
 
+    if fallback_note and reply:
+        reply = f"*{fallback_note}*\n\n{reply}"
+
     usage = getattr(interaction, "usage", None)
     total_tokens = getattr(usage, "total_tokens", None) if usage else None
     return {
         "reply": reply or "I couldn't generate a response. Please try rephrasing your question.",
         "provider": "gemini",
-        "model": model,
+        "model": used_model,
         "total_tokens": total_tokens,
     }
 

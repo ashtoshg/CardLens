@@ -498,30 +498,51 @@ def compute_llm_recommendations(
         except ImportError as exc:
             raise RuntimeError("`google-genai` is not installed. Run `pip install google-genai`.") from exc
 
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=75000))
-        req_kwargs: dict[str, Any] = {
-            "model": model,
-            "input": user_prompt,
-            "system_instruction": system_instruction,
-            "store": False,
-            "response_format": {
-                "type": "text",
-                "mime_type": "application/json",
-                "schema": REC_JSON_SCHEMA,
-            },
-        }
-        if use_web_search:
+        http_kw: dict[str, Any] = {"timeout": 60000}
+        if hasattr(types, "HttpRetryOptions"):
+            http_kw["retry_options"] = types.HttpRetryOptions(attempts=1)
+        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(**http_kw))
+        fallback_models = [model, *[m for m in ("gemini-3.5-flash-lite", "gemini-4-helium", "gemini-3.1-flash-lite") if m != model]]
+        interaction = None
+        last_exc: Optional[Exception] = None
+        for idx, cand in enumerate(fallback_models):
+            req_kwargs: dict[str, Any] = {
+                "model": cand,
+                "input": user_prompt,
+                "system_instruction": system_instruction,
+                "store": False,
+                "response_format": {
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": REC_JSON_SCHEMA,
+                },
+            }
             try:
-                interaction = client.interactions.create(
-                    **req_kwargs,
-                    tools=[{"type": "google_search"}],
-                )
-                actually_used_search = True
+                if use_web_search:
+                    try:
+                        interaction = client.interactions.create(
+                            **req_kwargs,
+                            tools=[{"type": "google_search"}],
+                        )
+                        actually_used_search = True
+                    except Exception as exc:
+                        err_l = str(exc).lower()
+                        if any(k in err_l for k in ("429", "rate limit", "quota", "404", "no longer available", "503", "timed out")):
+                            raise
+                        logger.info("Gemini structured+google_search fallback to pure structured JSON: %s", exc)
+                        interaction = client.interactions.create(**req_kwargs)
+                else:
+                    interaction = client.interactions.create(**req_kwargs)
+                model = cand
+                break
             except Exception as exc:
-                logger.info("Gemini structured+google_search fallback to pure structured JSON: %s", exc)
-                interaction = client.interactions.create(**req_kwargs)
-        else:
-            interaction = client.interactions.create(**req_kwargs)
+                last_exc = exc
+                err_l = str(exc).lower()
+                retryable = any(k in err_l for k in ("429", "rate limit", "quota", "404", "no longer available", "503", "high demand", "timed out", "timeout"))
+                if not retryable or idx == len(fallback_models) - 1:
+                    raise RuntimeError(f"Gemini recommendation error ({cand}): {str(exc)[:220]}") from exc
+        if interaction is None:
+            raise RuntimeError(f"Gemini recommendation failed: {last_exc}")
 
         raw_json_text = (getattr(interaction, "output_text", None) or "").strip()
         if not raw_json_text:

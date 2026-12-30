@@ -60,6 +60,7 @@ from web.demo_data import (
     has_real_transactions,
     load_demo_data,
 )
+from web.milestones import compute_milestones_dashboard, save_card_milestone_setting
 from web.recommender import compute_llm_recommendations, compute_recommendations
 from web.reward_auditor import run_reward_audit
 
@@ -200,12 +201,16 @@ def _compute_fetch_window(account_email: str, requested_journey_start: str = "")
 @app.get("/transactions", response_class=HTMLResponse)
 @app.get("/points", response_class=HTMLResponse)
 @app.get("/reward-audit", response_class=HTMLResponse)
+@app.get("/milestones", response_class=HTMLResponse)
 @app.get("/credit-score", response_class=HTMLResponse)
 @app.get("/best-cards", response_class=HTMLResponse)
 @app.get("/connect", response_class=HTMLResponse)
 def serve_index() -> HTMLResponse:
     index_path = STATIC_DIR / "index.html"
-    return HTMLResponse(index_path.read_text(encoding="utf-8"))
+    return HTMLResponse(
+        index_path.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/api/overview")
@@ -901,6 +906,38 @@ def api_cache_status() -> dict[str, Any]:
         "pdf_points_cached": pdf_cnt,
         "analytics_cached": an_rows,
     }
+
+
+class MilestoneSettingRequest(BaseModel):
+    card_key: str
+    anniversary_month: Optional[int] = None
+    is_ltf: Optional[bool] = None
+    notes: Optional[str] = None
+
+
+@app.get("/api/milestones")
+def api_milestones(cap_offset: int = Query(default=0, ge=0, le=1)) -> dict[str, Any]:
+    conn = _get_conn()
+    try:
+        return compute_milestones_dashboard(conn, DB_PATH, cap_offset=cap_offset)
+    finally:
+        conn.close()
+
+
+@app.post("/api/milestones/settings")
+def api_milestones_settings(req: MilestoneSettingRequest) -> dict[str, Any]:
+    conn = _get_conn()
+    try:
+        save_card_milestone_setting(
+            conn,
+            card_key=req.card_key,
+            anniversary_month=req.anniversary_month,
+            is_ltf=req.is_ltf,
+            notes=req.notes,
+        )
+        return compute_milestones_dashboard(conn, DB_PATH)
+    finally:
+        conn.close()
 
 
 @app.get("/api/credit-score")
